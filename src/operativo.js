@@ -4,7 +4,7 @@ import { gs, esc, ic, hhmm, mins, contarArriba } from './ui.js'
 import {
   D, bus, TABLES, METHODS, KIND_ORDER, cargar, item, avail, hoy, openOrders, paidOn, acctTotal,
   remaining, accounts, acctItems, tstate, comprobante, enviarPedido, cambiarEstado, anularPedido,
-  cobrar, guardarFactura, traducir,
+  cobrar, guardarFactura, traducir, enviarPedidoCliente, despachar, marcarRecibido,
 } from './store.js'
 
 /* ================= Estado de la interfaz ================= */
@@ -14,6 +14,7 @@ const S = {
   view: 'panel', table: null, cart: [], note: '', cat: 'plato', q: '', cobro: null, method: 'Efectivo',
   amt: '', recv: '', modal: null, toast: null, goalMenu: false, goalv: '', b: null, pos: false, busy: false,
   fac: { invoice: '', ruc: '', razon: '' },
+  cli: null, dfil: 'curso',
   goal: parseInt(leer('lc_goal', '1500000'), 10) || 1500000, showGoal: leer('lc_showgoal', '1') !== '0',
 }
 let raiz = null
@@ -35,11 +36,12 @@ const TITLES = {
   pedido: ['Nuevo pedido', ''],
   cocina: ['Cocina', 'Comandas en curso'],
   caja: ['Caja', 'Cobros y tickets'],
+  delivery: ['Delivery', 'Pedidos de la web, delivery y para retirar'],
 }
 
 function topbar() {
   let [t, sub] = TITLES[S.view]
-  if (S.view === 'pedido') { t = S.table; sub = 'Nuevo pedido · sumá platos y enviá a cocina' }
+  if (S.view === 'pedido') { t = S.cli ? 'Nuevo delivery' : S.table; sub = S.cli ? 'Datos del cliente, platos y enviá a cocina' : 'Nuevo pedido · sumá platos y enviá a cocina' }
   if (S.view === 'panel') {
     const d = new Date()
     try { sub = d.toLocaleDateString('es-PY', { weekday: 'long', day: 'numeric', month: 'long' }) } catch (e) { sub = '' }
@@ -141,10 +143,22 @@ function menuGrid() {
   }).join('')
 }
 
+function clienteForm() {
+  const c = S.cli
+  return `<div class="cliform">
+    <div class="methods" role="radiogroup" aria-label="Tipo de entrega">${[['delivery', 'Delivery'], ['retiro', 'Para retirar']].map(([k, l]) => `<button class="method ${c.entrega === k ? 'on' : ''}" role="radio" aria-checked="${c.entrega === k}" data-act="entrega" data-e="${k}">${l}</button>`).join('')}</div>
+    <div><label class="lbl" for="cli-nombre">Nombre del cliente</label><input id="cli-nombre" class="field" data-bind="cli.nombre" value="${esc(c.nombre)}" autocomplete="off"></div>
+    <div><label class="lbl" for="cli-tel">Teléfono</label><input id="cli-tel" class="field" inputmode="tel" data-bind="cli.tel" value="${esc(c.tel)}" placeholder="0981 123 456"></div>
+    ${c.entrega === 'delivery' ? `<div><label class="lbl" for="cli-dir">Dirección</label><input id="cli-dir" class="field" data-bind="cli.dir" value="${esc(c.dir)}" placeholder="Calle, número y referencia"></div>` : ''}
+  </div>`
+}
+
 function ticketPanel() {
-  const prev = acctItems(S.table)
+  const prev = S.cli ? [] : acctItems(S.table)
   const lines = [...S.cart].sort((a, b) => (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9))
-  return `<div class="row between"><div><p class="eyebrow">Pedido para</p><h2 class="disp" style="font-size:30px">${esc(S.table)}</h2></div><button class="btn light small" data-act="nav" data-v="salon">${ic('back', 16)} Salón</button></div>
+  const volver = S.cli ? ['delivery', 'Delivery'] : ['salon', 'Salón']
+  return `<div class="row between"><div><p class="eyebrow">Pedido para</p><h2 class="disp" style="font-size:30px">${S.cli ? (S.cli.entrega === 'delivery' ? 'Delivery' : 'Para retirar') : esc(S.table)}</h2></div><button class="btn light small" data-act="nav" data-v="${volver[0]}">${ic('back', 16)} ${volver[1]}</button></div>
+  ${S.cli ? clienteForm() : ''}
   ${prev.length ? `<div style="background:rgba(255,255,255,.14);border-radius:18px;padding:12px 14px"><p class="eyebrow" style="margin-bottom:6px">Ya pedido en esta cuenta</p>${prev.map((i) => `<div class="prev"><span>${i.qty} × ${esc(i.name)}${i.guarn ? ' · ' + esc(i.guarn) : ''}</span><span>${gs(i.qty * i.price)}</span></div>`).join('')}</div>` : ''}
   <div>${lines.length ? lines.map((i) => `<div class="tline"><div><div style="font-weight:700">${esc(i.name)}${i.kind !== 'plato' ? `<span class="tag">${i.kind}</span>` : ''}</div><div class="muted" style="font-size:13px">${i.guarn ? 'con ' + esc(i.guarn) + ' · ' : ''}${gs(i.price)} c/u</div></div>
     <div class="qty"><button data-act="dec" data-k="${esc(i.key)}" aria-label="Quitar uno de ${esc(i.name)}">${ic('minus', 16)}</button><span>${i.qty}</span><button data-act="inc" data-k="${esc(i.key)}" ${left(i.id) <= 0 ? 'disabled' : ''} aria-label="Agregar uno de ${esc(i.name)}">${ic('plus', 16)}</button></div></div>`).join('') : '<div class="empty" style="color:rgba(255,255,255,.88)">Tocá un plato, bebida o postre para agregarlo</div>'}</div>
@@ -203,6 +217,12 @@ function builderHTML() {
 }
 
 /* ---- Cocina ---- */
+// En "Listos", el último paso depende del tipo: mesa (entregado), delivery (salió) o retiro (retiró).
+function ultimoPaso(o, st, next, btn) {
+  if (st === 'listo' && o.entrega === 'delivery') return `<button class="btn primary small" data-act="despachar" data-id="${o.id}">${ic('bike', 16)} Salió con el delivery</button>`
+  if (st === 'listo' && o.entrega === 'retiro') return `<button class="btn primary small" data-act="recibido" data-id="${o.id}">${ic('check', 16)} Lo retiró</button>`
+  return `<button class="btn primary small" data-act="advance" data-id="${o.id}" data-to="${next}">${btn} ${ic('arrow', 16)}</button>`
+}
 VIEW.cocina = () => {
   const col = (st, label, next, btn) => {
     const os = D.orders.filter((o) => o.status === st).sort((a, b) => a.createdAt - b.createdAt)
@@ -210,13 +230,79 @@ VIEW.cocina = () => {
     ${os.map((o) => {
       const m = mins(o.createdAt)
       const its = [...o.items].sort((a, b) => (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9))
-      return `<article class="kcard"><div class="row between"><b style="font-size:17px">#${o.no} · ${esc(o.table)}</b><span class="pill ${m >= 15 ? 'p-late' : 'p-libre'}">${ic('clock', 12)} ${m} min</span></div>
+      const quien = o.entrega ? `${o.entrega === 'delivery' ? 'Delivery' : 'Retiro'}${o.customer ? ' · ' + o.customer : ''}` : o.table
+      return `<article class="kcard"><div class="row between"><b style="font-size:17px">#${o.no} · ${esc(quien)}</b><span class="pill ${m >= 15 ? 'p-late' : 'p-libre'}">${ic('clock', 12)} ${m} min</span></div>
       <div>${its.map((i) => `<div class="it"><b>${i.qty}×</b><span>${esc(i.name)}${i.guarn ? ` <small>· ${esc(i.guarn)}</small>` : ''}${i.kind !== 'plato' ? `<span class="tag">${i.kind}</span>` : ''}</span></div>`).join('')}</div>
       ${o.note ? `<div class="knote">Nota: ${esc(o.note)}</div>` : ''}
-      <div class="row wrap"><button class="btn primary small" data-act="advance" data-id="${o.id}" data-to="${next}">${btn} ${ic('arrow', 16)}</button>${st === 'pendiente' ? `<button class="btn ghost small" data-act="anular" data-id="${o.id}">${ic('x', 16)} Anular</button>` : ''}</div></article>`
+      ${o.entrega === 'delivery' && o.address ? `<div class="muted" style="font-size:13px">${ic('pin', 13)} ${esc(o.address)}</div>` : ''}
+      <div class="row wrap">${ultimoPaso(o, st, next, btn)}${st === 'pendiente' ? `<button class="btn ghost small" data-act="anular" data-id="${o.id}">${ic('x', 16)} Anular</button>` : ''}</div></article>`
     }).join('') || '<div class="empty">Sin comandas</div>'}</section>`
   }
-  return `<div class="kanban fade">${col('pendiente', 'Pendientes', 'en_cocina', 'Pasar a cocina')}${col('en_cocina', 'En cocina', 'listo', 'Marcar listo')}${col('listo', 'Listos para servir', 'entregado', 'Entregado en mesa')}</div>`
+  return `<div class="kanban fade">${col('pendiente', 'Pendientes', 'en_cocina', 'Pasar a cocina')}${col('en_cocina', 'En cocina', 'listo', 'Marcar listo')}${col('listo', 'Listos', 'entregado', 'Entregado en mesa')}</div>`
+}
+
+/* ---- Delivery ---- */
+// Estado visible de un pedido de delivery o para retirar.
+function dstate(o) {
+  if (o.status === 'anulado') return { k: 'anulado', l: 'Anulado' }
+  if (o.deliveredAt) return { k: 'libre', l: o.entrega === 'retiro' ? 'Retirado' : 'Entregado' }
+  if (o.dispatchedAt) return { k: 'cobrar', l: 'En camino' }
+  if (o.status === 'listo') return { k: 'listo', l: o.entrega === 'retiro' ? 'Listo para retirar' : 'Listo para salir' }
+  if (o.status === 'en_cocina') return { k: 'en_cocina', l: 'En cocina' }
+  return { k: 'pendiente', l: 'Nuevo' }
+}
+const terminado = (o) => o.status === 'anulado' || (!!o.deliveredAt && o.paid)
+// Teléfono de Paraguay a formato internacional para WhatsApp: 0981… → 595981…
+function waNum(tel) {
+  let d = String(tel || '').replace(/\D/g, '')
+  if (d.startsWith('0')) d = '595' + d.slice(1)
+  else if (d.length === 9 && d.startsWith('9')) d = '595' + d
+  return d
+}
+function waAviso(o) {
+  const st = dstate(o)
+  const txt = st.l === 'En camino' ? `¡Hola ${o.customer || ''}! Tu pedido #${o.no} de Lo de Carmi ya salió y va en camino.`
+    : st.k === 'listo' && o.entrega === 'retiro' ? `¡Hola ${o.customer || ''}! Tu pedido #${o.no} de Lo de Carmi ya está listo para retirar.`
+      : `¡Hola ${o.customer || ''}! Recibimos tu pedido #${o.no} en Lo de Carmi. Total: ${gs(o.total)}.`
+  return `https://wa.me/${waNum(o.phone)}?text=${encodeURIComponent(txt)}`
+}
+function dcard(o) {
+  const st = dstate(o)
+  const its = [...o.items].sort((a, b) => (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9))
+  let paso = ''
+  if (o.status === 'pendiente') paso = `<button class="btn primary small" data-act="advance" data-id="${o.id}" data-to="en_cocina">${ic('flame', 16)} Pasar a cocina</button>`
+  else if (o.status === 'en_cocina') paso = `<button class="btn primary small" data-act="advance" data-id="${o.id}" data-to="listo">${ic('check', 16)} Marcar listo</button>`
+  else if (o.status !== 'anulado' && !o.deliveredAt) {
+    if (o.entrega === 'delivery' && !o.dispatchedAt) paso = `<button class="btn primary small" data-act="despachar" data-id="${o.id}">${ic('bike', 16)} Salió</button>`
+    else paso = `<button class="btn primary small" data-act="recibido" data-id="${o.id}">${ic('check', 16)} ${o.entrega === 'retiro' ? 'Lo retiró' : 'Entregado'}</button>`
+  }
+  return `<article class="kcard dcard ${o.web && o.status === 'pendiente' ? 'nuevo' : ''}">
+    <div class="row between"><b style="font-size:17px">#${o.no} · ${o.entrega === 'retiro' ? 'Retiro' : 'Delivery'}${o.web ? '<span class="tag tag-web">Web</span>' : ''}</b><span class="pill p-${st.k}">${st.l}</span></div>
+    <div class="dcli"><span><b>${esc(o.customer || 'Sin nombre')}</b>${o.phone ? ` · <a href="tel:${esc(o.phone)}">${esc(o.phone)}</a>` : ''}</span>
+      ${o.address ? `<a class="dir" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.address + ', Asunción, Paraguay')}" target="_blank" rel="noopener">${ic('pin', 14)} ${esc(o.address)}</a>` : ''}
+      <span class="muted" style="font-size:12px">${hhmm(o.createdAt)} · hace ${mins(o.createdAt)} min</span></div>
+    <div>${its.map((i) => `<div class="it"><b>${i.qty}×</b><span>${esc(i.name)}${i.guarn ? ` <small>· ${esc(i.guarn)}</small>` : ''}</span></div>`).join('')}</div>
+    ${o.note ? `<div class="knote">Nota: ${esc(o.note)}</div>` : ''}
+    <div class="row between"><b style="font-size:18px">${gs(o.total)}</b>${o.status === 'anulado' ? '' : o.paid ? '<span class="pill p-libre">Cobrado</span>' : `<button class="btn ghost small" data-act="cobrar" data-t="${esc(o.table)}">${ic('card', 16)} Cobrar</button>`}</div>
+    ${o.status === 'anulado' ? '' : `<div class="row wrap">${paso}${o.phone ? `<a class="btn ghost small" href="${waAviso(o)}" target="_blank" rel="noopener">${ic('chat', 16)} WhatsApp</a>` : ''}${o.status === 'pendiente' && !o.paid ? `<button class="btn ghost small" data-act="anular" data-id="${o.id}">${ic('x', 16)} Anular</button>` : ''}</div>`}
+  </article>`
+}
+VIEW.delivery = () => {
+  const todos = D.orders.filter((o) => o.entrega).sort((a, b) => b.createdAt - a.createdAt)
+  const enCurso = todos.filter((o) => !terminado(o))
+  const list = S.dfil === 'curso' ? enCurso : todos.filter(terminado)
+  const n = (f) => todos.filter(f).length
+  return `<div class="fade col" style="gap:18px">
+    <section class="glass pad row between wrap">
+      <div class="chips" role="tablist">
+        <button class="chip ${S.dfil === 'curso' ? 'on' : ''}" data-act="dfil" data-f="curso">En curso (${enCurso.length})</button>
+        <button class="chip ${S.dfil === 'fin' ? 'on' : ''}" data-act="dfil" data-f="fin">Terminados (${todos.length - enCurso.length})</button>
+      </div>
+      <div class="row wrap"><span class="muted" style="font-size:13px">Web hoy: <b>${n((o) => o.web && o.status !== 'anulado')}</b> · En camino: <b>${n((o) => o.dispatchedAt && !o.deliveredAt && o.status !== 'anulado')}</b></span>
+      <button class="btn primary" data-act="nuevodel">${ic('plus', 18)} Nuevo delivery</button></div>
+    </section>
+    <div class="dgrid">${list.map(dcard).join('') || `<div class="glass pad empty" style="grid-column:1/-1">${S.dfil === 'curso' ? 'No hay pedidos de delivery ni para retirar en curso.<br>Los pedidos de la web aparecen acá solos.' : 'Todavía no hay pedidos terminados hoy.'}</div>`}</div>
+  </div>`
 }
 
 /* ---- Caja ---- */
@@ -330,8 +416,19 @@ async function hacerPago(t, metodo, monto, recibido) {
   render()
 }
 const ACT = {
-  nav(d) { S.view = d.v; S.goalMenu = false; S.q = ''; S.pos = false; render(); window.scrollTo(0, 0) },
-  mesa(d) { S.table = d.t; S.cart = []; S.note = ''; S.q = ''; S.cat = 'plato'; S.view = 'pedido'; render(); window.scrollTo(0, 0) },
+  nav(d) { if (d.v !== 'pedido') S.cli = null; S.view = d.v; S.goalMenu = false; S.q = ''; S.pos = false; render(); window.scrollTo(0, 0) },
+  nuevodel() { S.cli = { nombre: '', tel: '', dir: '', entrega: 'delivery' }; S.table = 'Nuevo delivery'; S.cart = []; S.note = ''; S.q = ''; S.cat = 'plato'; S.view = 'pedido'; render(); window.scrollTo(0, 0) },
+  entrega(d) { S.cli.entrega = d.e; refreshPedido() },
+  dfil(d) { S.dfil = d.f; render() },
+  async despachar(d) {
+    try { await despachar(d.id); const o = D.orders.find((x) => x.id === d.id); toast('#' + (o ? o.no : '') + ' salió con el delivery') } catch (e) { toast(traducir(e)) }
+    render()
+  },
+  async recibido(d) {
+    try { await marcarRecibido(d.id); const o = D.orders.find((x) => x.id === d.id); toast('#' + (o ? o.no : '') + (o && o.entrega === 'retiro' ? ' retirado' : ' entregado')) } catch (e) { toast(traducir(e)) }
+    render()
+  },
+  mesa(d) { S.cli = null; S.table = d.t; S.cart = []; S.note = ''; S.q = ''; S.cat = 'plato'; S.view = 'pedido'; render(); window.scrollTo(0, 0) },
   cat(d) { S.cat = d.c; render() },
   addsimple(d) {
     const m = item(d.id)
@@ -367,11 +464,24 @@ const ACT = {
     const need = {}
     S.cart.forEach((l) => { need[l.id] = (need[l.id] || 0) + l.qty })
     for (const id in need) { if (need[id] > avail(id)) { toast('No alcanza el stock de ' + item(id).name); render(); return } }
+    if (S.cli) {
+      const c = S.cli
+      if (c.nombre.trim().length < 2) { toast('Escribí el nombre del cliente'); render(); return }
+      if (c.tel.replace(/\D/g, '').length < 6) { toast('Escribí el teléfono del cliente'); render(); return }
+      if (c.entrega === 'delivery' && !c.dir.trim()) { toast('Para delivery hace falta la dirección'); render(); return }
+    }
     S.busy = true; refreshPedido()
     try {
-      const o = await enviarPedido(S.table, S.cart, S.note.trim())
-      toast('Pedido #' + o.ticket_no + ' enviado a cocina · ' + S.table)
-      S.cart = []; S.note = ''; S.view = 'salon'
+      if (S.cli) {
+        const o = await enviarPedidoCliente(S.cli, S.cart, S.note.trim())
+        toast('Pedido #' + o.ticket_no + ' enviado a cocina · ' + (S.cli.entrega === 'delivery' ? 'Delivery' : 'Retiro'))
+        S.cli = null; S.view = 'delivery'
+      } else {
+        const o = await enviarPedido(S.table, S.cart, S.note.trim())
+        toast('Pedido #' + o.ticket_no + ' enviado a cocina · ' + S.table)
+        S.view = 'salon'
+      }
+      S.cart = []; S.note = ''
     } catch (e) { toast(traducir(e)); await cargar() }
     S.busy = false; render(); window.scrollTo(0, 0)
   },
@@ -451,6 +561,7 @@ function onInput(e) {
   const b = t.dataset && t.dataset.bind
   if (!b) return
   if (b.startsWith('fac.')) { S.fac[b.slice(4)] = t.value; return }
+  if (b.startsWith('cli.')) { if (S.cli) S.cli[b.slice(4)] = t.value; return }
   if (b === 'amt' || b === 'recv' || b === 'goalv') { t.value = t.value.replace(/\D/g, '') }
   S[b] = t.value
   if (b === 'q') { const g = $('#menuGrid'); if (g) g.innerHTML = menuGrid() }

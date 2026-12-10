@@ -16,6 +16,7 @@ repositorio: [lo-de-carmi-landing](https://github.com/betormg/lo-de-carmi-landin
 | **Panel** | Resumen del turno: ventas, cuentas abiertas, cocina y meta editable (se guarda en el dispositivo). |
 | **Salón** | Mesas (Mesa 1…, Barra, Delivery, Vianda) con su estado; desde acá se abre o se agrega a una cuenta. |
 | **Cocina** | Tablero de pedidos: pendiente, en cocina, listo, entregado. Muestra la guarnición de cada plato. |
+| **Delivery** | Pedidos de la web y del local para delivery o para retirar: datos del cliente, dirección (abre el mapa), avance (cocina → listo → salió → entregado), aviso por WhatsApp y cobro. Suena una alerta cuando entra un pedido web. |
 | **Caja** | Cobro por cuenta: pagos parciales o divididos (efectivo, transferencia, tarjeta), vuelto, envío al POS para tarjeta y comprobante interno con número de factura/RUC del talonario. |
 | **Stock** | Porciones de cada plato y guarniciones disponibles hoy. |
 | **Menú** | Alta y edición de platos, guarniciones, bebidas y postres. No se borran: se desactivan. |
@@ -60,6 +61,9 @@ Decisiones principales:
    Salón, Cocina y Caja**: agrega mesa, pagos y las funciones `create_order_mesa` y
    `pay_orders`. Es aditiva y se puede correr más de una vez; los pedidos viejos con
    pago registrado quedan como cobrados. Sin ella la app avisa que falta actualizar la base.
+   **`20261210b_delivery_web.sql`** agrega delivery y pedidos web: `crear_pedido_cliente`
+   (pública, con validaciones y límites anti abuso; el precio lo pone la base) y
+   `web_estado_pedido` (el cliente sigue su pedido con número + teléfono).
 2. En Authentication, **desactivar el registro de usuarios nuevos** y crear el usuario
    del local. Es obligatorio: cualquier usuario autenticado tiene acceso completo.
 3. Copiar `.env.example` a `.env` y completar la URL y la clave **publishable**.

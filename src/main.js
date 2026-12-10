@@ -17,6 +17,7 @@ const pantallas = [
   { id: 'panel', titulo: 'Panel', icono: 'dash', mostrar: (c) => mostrarOperativo(c, 'panel') },
   { id: 'salon', titulo: 'Salón', icono: 'grid', mostrar: (c) => mostrarOperativo(c, 'salon') },
   { id: 'cocina', titulo: 'Cocina', icono: 'chef', mostrar: (c) => mostrarOperativo(c, 'cocina') },
+  { id: 'delivery', titulo: 'Delivery', icono: 'bike', mostrar: (c) => mostrarOperativo(c, 'delivery') },
   { id: 'caja', titulo: 'Caja', icono: 'card', mostrar: (c) => mostrarOperativo(c, 'caja') },
   { id: 'stock', titulo: 'Stock', icono: 'box', mostrar: mostrarStock },
   { id: 'menu', titulo: 'Menú', icono: 'book', mostrar: mostrarMenu },
@@ -75,9 +76,19 @@ function mostrarApp() {
     el.textContent = n
     el.hidden = !n
   }
+  // Pedidos web: al llegar uno nuevo suena un aviso y se muestra un cartel.
+  let vistos = null
   alDatos = () => {
     poner('cocina', D.orders.filter((o) => o.status === 'pendiente').length)
+    poner('delivery', D.orders.filter((o) => o.entrega && o.status === 'pendiente').length)
     poner('caja', accounts().length)
+    if (!D.cargado || D.error) return
+    const web = D.orders.filter((o) => o.web && o.status !== 'anulado')
+    if (vistos) {
+      const nuevos = web.filter((o) => !vistos.has(o.id))
+      if (nuevos.length) avisarPedidoWeb(nuevos)
+    }
+    vistos = new Set(web.map((o) => o.id))
   }
   bus.addEventListener('datos', alDatos)
 
@@ -87,6 +98,33 @@ function mostrarApp() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) cargar() })
 
   ir('panel')
+}
+
+function sonar() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)()
+    ;[0, 0.18, 0.36].forEach((t, i) => {
+      const o = ctx.createOscillator(); const g = ctx.createGain()
+      o.frequency.value = [880, 1175, 1568][i]
+      g.gain.setValueAtTime(0.0001, ctx.currentTime + t)
+      g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + t + 0.02)
+      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + t + 0.16)
+      o.connect(g).connect(ctx.destination); o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.18)
+    })
+    setTimeout(() => ctx.close(), 800)
+  } catch (e) { /* sin audio */ }
+}
+function avisarPedidoWeb(nuevos) {
+  sonar()
+  const el = document.createElement('button')
+  el.type = 'button'
+  el.className = 'toast toast-web t-in'
+  el.textContent = nuevos.length === 1
+    ? `Nuevo pedido web #${nuevos[0].no} · ${nuevos[0].customer || ''} · tocá para verlo`
+    : `${nuevos.length} pedidos web nuevos · tocá para verlos`
+  el.addEventListener('click', () => { el.remove(); app.querySelector('.nav button[data-id="delivery"]')?.click() })
+  document.body.appendChild(el)
+  setTimeout(() => el.remove(), 12000)
 }
 
 function limpiar() {

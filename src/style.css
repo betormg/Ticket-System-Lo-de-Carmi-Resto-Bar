@@ -436,3 +436,16 @@ main{min-width:0}
   .side .acciones button{width:36px;height:36px}
   .top h1{font-size:34px}
 }
+
+/* ---- Delivery ---- */
+.dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:18px}
+.dcard{background:var(--glass, var(--surface));backdrop-filter:blur(18px)}
+.dcard.nuevo{border:2px solid var(--accent);box-shadow:0 0 0 6px color-mix(in srgb, var(--accent) 18%, transparent)}
+.dcli{display:flex;flex-direction:column;gap:4px;font-size:15px}
+.dcli a{color:inherit}
+.dcli .dir{display:inline-flex;gap:6px;align-items:center;font-size:14px;text-decoration:underline;text-underline-offset:3px}
+.tag-web{background:var(--accent);color:#fff}
+.cliform{display:flex;flex-direction:column;gap:10px;background:rgba(255,255,255,.14);border-radius:18px;padding:12px 14px}
+.enter .dgrid>*{animation:rise .5s cubic-bezier(.22,1,.36,1) both}
+.toast-web{bottom:auto;top:22px;cursor:pointer;background:var(--accent);color:#fff;z-index:80}
+a.btn{text-decoration:none}

@@ -4,7 +4,8 @@ import { supabase } from './supabase.js'
 import { hoyAsuncion } from './pantallas/stock.js'
 
 // Mesas y puestos de cobro. Para sumar una mesa alcanza con agregarla acá.
-export const TABLES = ['Mesa 1', 'Mesa 2', 'Mesa 3', 'Mesa 4', 'Mesa 5', 'Mesa 6', 'Mesa 7', 'Mesa 8', 'Mesa 9', 'Mesa 10', 'Barra', 'Delivery', 'Vianda']
+// Delivery y pedidos para retirar no son mesas: cada uno es su propia cuenta (apartado Delivery).
+export const TABLES = ['Mesa 1', 'Mesa 2', 'Mesa 3', 'Mesa 4', 'Mesa 5', 'Mesa 6', 'Mesa 7', 'Mesa 8', 'Mesa 9', 'Mesa 10', 'Barra']
 export const METHODS = ['Efectivo', 'Transferencia', 'Tarjeta']
 const A_DB = { Efectivo: 'efectivo', Transferencia: 'transferencia', Tarjeta: 'tarjeta' }
 const DE_DB = { efectivo: 'Efectivo', transferencia: 'Transferencia', tarjeta: 'Tarjeta' }
@@ -17,8 +18,8 @@ let ultimo = ''
 // Si falta aplicar la migración SQL, lo decimos claro en lugar de romper.
 function describirError(err) {
   const t = `${err?.message || ''} ${err?.details || ''}`
-  if (/order_payments|table_name|paid_at|guarnicion|schema cache|does not exist/i.test(t)) {
-    return 'Falta aplicar la actualización de la base de datos (supabase/migrations/20261210_mesas_cocina_pagos.sql). Pegala en el SQL Editor de Supabase y recargá.'
+  if (/order_payments|table_name|paid_at|guarnicion|delivery_address|dispatched_at|crear_pedido_cliente|schema cache|does not exist/i.test(t)) {
+    return 'Falta aplicar la actualización de la base de datos (las migraciones de supabase/migrations/). Pegalas en el SQL Editor de Supabase y recargá.'
   }
   if (/failed to fetch|networkerror|load failed/i.test(t)) return 'No hay conexión con la base. Revisá internet.'
   if (/jwt/i.test(t)) return 'Tu sesión venció. Tocá Salir y volvé a entrar.'
@@ -57,8 +58,14 @@ export async function cargar() {
     if (paidAt && !pays.length && DE_DB[o.payment_method]) {
       pays.push({ method: DE_DB[o.payment_method], amount: o.total, change: 0, ts: paidAt })
     }
+    // Sin mesa: delivery, para retirar o pedido viejo. Cada uno es su propia cuenta.
+    const entrega = o.table_name ? null : o.channel === 'delivery' ? 'delivery' : o.channel === 'vianda' ? 'retiro' : null
+    const etiqueta = entrega === 'delivery' ? 'Delivery' : entrega === 'retiro' ? 'Retiro' : 'Pedido'
     return {
-      id: o.id, no: o.ticket_no, table: o.table_name || `Pedido #${o.ticket_no}`,
+      id: o.id, no: o.ticket_no, table: o.table_name || `${etiqueta} #${o.ticket_no}`,
+      entrega, web: o.source === 'web', phone: o.customer_phone || '', address: o.delivery_address || '',
+      dispatchedAt: o.dispatched_at ? Date.parse(o.dispatched_at) : null,
+      deliveredAt: o.delivered_at ? Date.parse(o.delivered_at) : null,
       status: o.status, paid: !!paidAt, paidAt, createdAt: Date.parse(o.created_at),
       note: o.notes || '', total: o.total, channel: o.channel, customer: o.customer_name,
       invoice: o.invoice_no || '', ruc: o.customer_ruc || '', razon: o.customer_razon || '', pays,
@@ -140,6 +147,9 @@ const MENSAJES = [
   ['Guarnición no disponible hoy', 'Esa guarnición ya no está disponible hoy.'],
   ['El monto supera lo que falta cobrar', 'El monto supera lo que falta cobrar.'],
   ['No autorizado', 'Tu sesión venció. Tocá Salir y volvé a entrar.'],
+  ['Falta el nombre', 'Escribí el nombre del cliente.'],
+  ['Teléfono inválido', 'Revisá el teléfono del cliente.'],
+  ['Falta la dirección', 'Para delivery hace falta la dirección.'],
 ]
 export function traducir(err) {
   const msg = err?.message || ''
@@ -156,6 +166,29 @@ export async function enviarPedido(mesa, carrito, nota) {
   if (error) throw error
   await cargar()
   return data
+}
+// Delivery o para retirar (también lo usa la web, sin sesión).
+export async function enviarPedidoCliente(cliente, carrito, nota) {
+  const items = carrito.map((l) => ({ item_id: l.id, qty: l.qty, guarnicion_id: l.guarnId || null }))
+  const { data, error } = await supabase.rpc('crear_pedido_cliente', {
+    p_nombre: cliente.nombre, p_telefono: cliente.tel, p_entrega: cliente.entrega,
+    p_direccion: cliente.entrega === 'delivery' ? cliente.dir : null, p_notas: nota || null, p_items: items,
+  })
+  if (error) throw error
+  await cargar()
+  return data
+}
+// Salió con el repartidor: también sale de la cocina.
+export async function despachar(id) {
+  const { error } = await supabase.from('orders').update({ dispatched_at: new Date().toISOString(), status: 'entregado' }).eq('id', id)
+  if (error) throw error
+  await cargar()
+}
+// El cliente lo recibió (delivery) o lo retiró (retiro).
+export async function marcarRecibido(id) {
+  const { error } = await supabase.from('orders').update({ delivered_at: new Date().toISOString(), status: 'entregado' }).eq('id', id)
+  if (error) throw error
+  await cargar()
 }
 export async function cambiarEstado(id, estado) {
   const { error } = await supabase.from('orders').update({ status: estado }).eq('id', id)
