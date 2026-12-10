@@ -13,14 +13,12 @@ repositorio: [lo-de-carmi-landing](https://github.com/betormg/lo-de-carmi-landin
 | Pantalla | Para qué sirve |
 |---|---|
 | **Login** | Solo entra el personal. No hay registro desde la web. |
-| **Panel** | Resumen del turno: ventas, cuentas abiertas, cocina y meta editable (se guarda en el dispositivo). |
-| **Salón** | Mesas (Mesa 1…, Barra, Delivery, Vianda) con su estado; desde acá se abre o se agrega a una cuenta. |
-| **Cocina** | Tablero de pedidos: pendiente, en cocina, listo, entregado. Muestra la guarnición de cada plato. |
-| **Delivery** | Pedidos de la web y del local para delivery o para retirar: datos del cliente, dirección (abre el mapa), avance (cocina → listo → salió → entregado), aviso por WhatsApp y cobro. Suena una alerta cuando entra un pedido web. |
+| **Panel** | Resumen del turno: ventas, cocina, cobros y meta editable. Abajo, fijo, el bloque **Nuevo pedido**: En mesa, Delivery o Para llevar. |
+| **Pedidos** | Contadores del día arriba y tres pestañas: **Mesas** (estado de cada mesa), **Delivery** (cliente, teléfono, dirección que abre el mapa, aviso por WhatsApp) y **Para llevar** (pedidos sueltos del mostrador o de la web; nombre y teléfono opcionales). Suena una alerta cuando entra un pedido web. |
+| **Cocina** | Tablero de pedidos: pendiente, en cocina, listo y entregado (o "salió" para delivery). Muestra la guarnición de cada plato. |
 | **Caja** | Cobro por cuenta: pagos parciales o divididos (efectivo, transferencia, tarjeta), vuelto, envío al POS para tarjeta y comprobante interno con número de factura/RUC del talonario. |
-| **Stock** | Porciones de cada plato y guarniciones disponibles hoy. |
-| **Menú** | Alta y edición de platos, guarniciones, bebidas y postres. No se borran: se desactivan. |
-| **Pedidos** | Pedidos del día, avance de estado y anulación con devolución de stock. |
+| **Menú del día** | En una sola pantalla: porciones de hoy de cada plato, bebida y postre, guarniciones tildadas, "cargar el menú de ayer", agregar al catálogo y editar (precio, descripción, foto, si sale en la web). Se guarda solo. |
+| **Historial** | Pedidos de cualquier día, para consultar. |
 | **Reportes** | Ventas por forma de pago y ranking de platos por fecha. |
 
 Hay modo claro y oscuro (botón en la barra lateral).
@@ -64,6 +62,8 @@ Decisiones principales:
    **`20261210b_delivery_web.sql`** agrega delivery y pedidos web: `crear_pedido_cliente`
    (pública, con validaciones y límites anti abuso; el precio lo pone la base) y
    `web_estado_pedido` (el cliente sigue su pedido con número + teléfono).
+   **`20261210c_para_llevar.sql`**: el personal puede cargar pedidos para llevar sin
+   nombre ni teléfono.
 2. En Authentication, **desactivar el registro de usuarios nuevos** y crear el usuario
    del local. Es obligatorio: cualquier usuario autenticado tiene acceso completo.
 3. Copiar `.env.example` a `.env` y completar la URL y la clave **publishable**.

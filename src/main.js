@@ -2,11 +2,9 @@
 import './style.css'
 import { supabase } from './supabase.js'
 import { mostrarLogin } from './pantallas/login.js'
-import { mostrarMenu } from './pantallas/menu.js'
-import { mostrarStock } from './pantallas/stock.js'
 import { mostrarPedidos } from './pantallas/pedidos.js'
 import { mostrarReportes } from './pantallas/reportes.js'
-import { mostrarOperativo } from './operativo.js'
+import { mostrarOperativo, abrirPestana } from './operativo.js'
 import { bus, cargar, D, accounts } from './store.js'
 import { ic } from './ui.js'
 
@@ -15,13 +13,11 @@ const app = document.getElementById('app')
 // Pantallas de la barra lateral. Para sumar una nueva alcanza con una línea acá.
 const pantallas = [
   { id: 'panel', titulo: 'Panel', icono: 'dash', mostrar: (c) => mostrarOperativo(c, 'panel') },
-  { id: 'salon', titulo: 'Salón', icono: 'grid', mostrar: (c) => mostrarOperativo(c, 'salon') },
+  { id: 'salon', titulo: 'Pedidos', icono: 'grid', mostrar: (c) => mostrarOperativo(c, 'salon') },
   { id: 'cocina', titulo: 'Cocina', icono: 'chef', mostrar: (c) => mostrarOperativo(c, 'cocina') },
-  { id: 'delivery', titulo: 'Delivery', icono: 'bike', mostrar: (c) => mostrarOperativo(c, 'delivery') },
   { id: 'caja', titulo: 'Caja', icono: 'card', mostrar: (c) => mostrarOperativo(c, 'caja') },
-  { id: 'stock', titulo: 'Stock', icono: 'box', mostrar: mostrarStock },
-  { id: 'menu', titulo: 'Menú', icono: 'book', mostrar: mostrarMenu },
-  { id: 'pedidos', titulo: 'Pedidos', icono: 'list', mostrar: mostrarPedidos },
+  { id: 'menu', titulo: 'Menú del día', icono: 'book', mostrar: (c) => mostrarOperativo(c, 'menu') },
+  { id: 'historial', titulo: 'Historial', icono: 'list', mostrar: mostrarPedidos },
   { id: 'reportes', titulo: 'Reportes', icono: 'chart', mostrar: mostrarReportes },
 ]
 
@@ -80,7 +76,7 @@ function mostrarApp() {
   let vistos = null
   alDatos = () => {
     poner('cocina', D.orders.filter((o) => o.status === 'pendiente').length)
-    poner('delivery', D.orders.filter((o) => o.entrega && o.status === 'pendiente').length)
+    poner('salon', D.orders.filter((o) => o.entrega && o.status === 'pendiente').length)
     poner('caja', accounts().length)
     if (!D.cargado || D.error) return
     const web = D.orders.filter((o) => o.web && o.status !== 'anulado')
@@ -122,7 +118,7 @@ function avisarPedidoWeb(nuevos) {
   el.textContent = nuevos.length === 1
     ? `Nuevo pedido web #${nuevos[0].no} · ${nuevos[0].customer || ''} · tocá para verlo`
     : `${nuevos.length} pedidos web nuevos · tocá para verlos`
-  el.addEventListener('click', () => { el.remove(); app.querySelector('.nav button[data-id="delivery"]')?.click() })
+  el.addEventListener('click', () => { el.remove(); abrirPestana(nuevos[0].entrega || 'delivery'); app.querySelector('.nav button[data-id="salon"]')?.click() })
   document.body.appendChild(el)
   setTimeout(() => el.remove(), 12000)
 }

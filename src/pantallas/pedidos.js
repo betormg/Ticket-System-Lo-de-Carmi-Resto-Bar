@@ -1,133 +1,59 @@
-// Pantalla de Pedidos de hoy: lista con detalle, avanzar estado y anular.
+// Historial: todos los pedidos de un día, solo para consultar.
+// El trabajo del día (avanzar, cobrar, anular) se hace en Pedidos, Cocina y Caja.
 import { supabase } from '../supabase.js'
-import { formatearGs, escaparHtml } from '../utils.js'
-import { hoyAsuncion } from './stock.js'
+import { formatearGs, escaparHtml as esc } from '../utils.js'
+import { hoyAsuncion } from '../ui.js'
 
-// Orden del flujo. Cada estado apunta al siguiente; "entregado" es el final.
-const SIGUIENTE = {
-  pendiente: { estado: 'en_cocina', texto: 'Pasar a cocina' },
-  en_cocina: { estado: 'listo', texto: 'Marcar listo' },
-  listo: { estado: 'entregado', texto: 'Marcar entregado' },
-}
+const ESTADO = { pendiente: 'Pendiente', en_cocina: 'En cocina', listo: 'Listo', entregado: 'Entregado', anulado: 'Anulado' }
+const PAGO = { efectivo: 'Efectivo', transferencia: 'Transferencia', tarjeta: 'Tarjeta', pendiente: 'Sin cobrar' }
 
-const ETIQUETA = {
-  pendiente: 'Pendiente',
-  en_cocina: 'En cocina',
-  listo: 'Listo',
-  entregado: 'Entregado',
-  anulado: 'Anulado',
+function donde(p) {
+  if (p.table_name) return p.table_name
+  if (p.channel === 'delivery') return 'Delivery'
+  if (p.channel === 'vianda') return 'Para llevar'
+  return 'Local'
 }
 
 export async function mostrarPedidos(contenedor) {
+  const hoy = hoyAsuncion()
   contenedor.innerHTML = `
-    <section class="pantalla">
-      <h2>Pedidos de hoy</h2>
-      <p class="login-error" role="alert" hidden></p>
-      <div class="pedidos-lista">Cargando…</div>
+    <header class="top"><div><h1>Historial</h1><p class="sub">Pedidos de cualquier día, para consultar</p></div></header>
+    <section class="glass pad row between wrap" style="margin-bottom:18px">
+      <label class="row" style="gap:10px"><span class="lbl" style="margin:0">Día</span>
+        <input type="date" class="field" id="hist-fecha" value="${hoy}" max="${hoy}" style="width:auto"></label>
+      <span class="muted" id="hist-resumen" style="font-size:14px"></span>
     </section>
+    <div class="dgrid" id="hist-lista"><div class="empty">Cargando…</div></div>
   `
-  const lista = contenedor.querySelector('.pedidos-lista')
-  const error = contenedor.querySelector('.login-error')
-
-  function mostrarError(texto) {
-    error.textContent = texto
-    error.hidden = !texto
-  }
+  const lista = contenedor.querySelector('#hist-lista')
+  const resumen = contenedor.querySelector('#hist-resumen')
+  const fecha = contenedor.querySelector('#hist-fecha')
 
   async function cargar() {
-    // Un solo pedido a la base: orders + sus renglones + el nombre de cada plato
-    // (join anidado de PostgREST: order_items -> menu_items).
-    const { data, error: err } = await supabase
+    lista.innerHTML = '<div class="empty">Cargando…</div>'
+    const { data, error } = await supabase
       .from('orders')
-      .select('*, order_items(qty, unit_price, menu_items(name))')
-      .eq('order_date', hoyAsuncion())
+      .select('*, order_items(qty, unit_price, guarnicion, menu_items(name))')
+      .eq('order_date', fecha.value || hoy)
       .order('ticket_no', { ascending: false })
-    if (err) {
-      lista.textContent = 'No se pudieron cargar los pedidos. Revisá la conexión.'
-      return
-    }
-    if (!data.length) {
-      lista.textContent = 'Todavía no hay pedidos hoy.'
-      return
-    }
-    // Activos arriba; los anulados van abajo, aparte y en gris (como los
-    // platos inactivos en Menú).
-    const activos = data.filter((p) => p.status !== 'anulado')
-    const anulados = data.filter((p) => p.status === 'anulado')
-    lista.innerHTML = `
-      ${activos.length ? activos.map(tarjeta).join('') : '<p>No hay pedidos activos.</p>'}
-      ${anulados.length ? `
-        <h3 class="menu-cat">Anulados</h3>
-        ${anulados.map(tarjeta).join('')}` : ''}
-    `
-  }
-
-  function tarjeta(p) {
-    const hora = new Date(p.created_at).toLocaleTimeString('es-PY', {
-      timeZone: 'America/Asuncion', hour: '2-digit', minute: '2-digit',
-    })
-    const sig = SIGUIENTE[p.status]
-    const anulable = p.status !== 'anulado'
-    const cliente = [p.customer_name, p.customer_phone].filter(Boolean).map(escaparHtml).join(' · ')
-    return `
-      <article class="pedido ${p.status === 'anulado' ? 'anulado' : ''}" data-id="${p.id}">
-        <header class="pedido-cab">
-          <strong>Ticket #${p.ticket_no}</strong>
-          <span class="estado estado-${p.status}">${ETIQUETA[p.status] ?? escaparHtml(p.status)}</span>
-        </header>
-        <p class="ticket-meta">${hora} · ${escaparHtml(p.channel)} · pago: ${escaparHtml(p.payment_method)}</p>
-        ${cliente ? `<p class="ticket-meta">${cliente}</p>` : ''}
-        <ul class="pedido-items">
-          ${p.order_items.map((i) => `
-            <li><span>${i.qty} × ${escaparHtml(i.menu_items?.name ?? 'Plato')}</span>
-            <span>${formatearGs(i.qty * i.unit_price)}</span></li>`).join('')}
-        </ul>
-        ${p.notes ? `<p class="ticket-meta">Nota: ${escaparHtml(p.notes)}</p>` : ''}
-        <p class="pedido-total"><span>Total</span><span>${formatearGs(p.total)}</span></p>
-        <div class="pedido-botones">
-          ${sig ? `<button type="button" class="btn-grande" data-accion="avanzar" data-estado="${sig.estado}">${sig.texto}</button>` : ''}
-          ${anulable ? '<button type="button" class="btn-grande btn-sec" data-accion="anular">Anular</button>' : ''}
-        </div>
-        <div class="pedido-botones pedido-confirmar" hidden>
-          <span>¿Anular este pedido?</span>
-          <button type="button" class="btn-grande" data-accion="confirmar-anular">Sí, anular</button>
-          <button type="button" class="btn-grande btn-sec" data-accion="cancelar">No</button>
-        </div>
+    if (error) { lista.innerHTML = '<div class="errorbox">No se pudieron cargar los pedidos. Revisá la conexión.</div>'; return }
+    const vivos = data.filter((p) => p.status !== 'anulado')
+    resumen.innerHTML = `<b>${vivos.length}</b> pedidos · vendido <b>${formatearGs(vivos.reduce((a, p) => a + p.total, 0))}</b>${data.length - vivos.length ? ` · ${data.length - vivos.length} anulados` : ''}`
+    lista.innerHTML = data.map((p) => {
+      const hora = new Date(p.created_at).toLocaleTimeString('es-PY', { timeZone: 'America/Asuncion', hour: '2-digit', minute: '2-digit' })
+      const cliente = [p.customer_name, p.customer_phone].filter(Boolean).map(esc).join(' · ')
+      const cobrado = p.paid_at || (p.payment_method && p.payment_method !== 'pendiente')
+      return `<article class="kcard" style="${p.status === 'anulado' ? 'opacity:.55' : ''}">
+        <div class="row between"><b style="font-size:17px">#${p.ticket_no} · ${esc(donde(p))}${p.source === 'web' ? '<span class="tag tag-web">Web</span>' : ''}</b>
+          <span class="pill p-${p.status === 'anulado' ? 'anulado' : p.status}">${ESTADO[p.status] ?? esc(p.status)}</span></div>
+        <span class="muted" style="font-size:13px">${hora}${cliente ? ' · ' + cliente : ''}</span>
+        ${p.delivery_address ? `<span class="muted" style="font-size:13px">${esc(p.delivery_address)}</span>` : ''}
+        <div>${p.order_items.map((i) => `<div class="it"><b>${i.qty}×</b><span>${esc(i.menu_items?.name ?? 'Plato')}${i.guarnicion ? ` <small>· ${esc(i.guarnicion)}</small>` : ''}</span></div>`).join('')}</div>
+        ${p.notes ? `<div class="knote">Nota: ${esc(p.notes)}</div>` : ''}
+        <div class="row between"><b>${formatearGs(p.total)}</b><span class="muted" style="font-size:13px">${p.status === 'anulado' ? '' : cobrado ? PAGO[p.payment_method] || 'Cobrado' : 'Sin cobrar'}${p.invoice_no ? ' · Fact. ' + esc(p.invoice_no) : ''}</span></div>
       </article>`
+    }).join('') || '<div class="glass pad empty" style="grid-column:1/-1">No hay pedidos ese día.</div>'
   }
-
-  // Un solo listener en la lista (delegación): sirve para todos los botones,
-  // incluso los que se crean después de recargar.
-  lista.addEventListener('click', async (e) => {
-    const boton = e.target.closest('button[data-accion]')
-    if (!boton) return
-    const tarjetaEl = boton.closest('.pedido')
-    const id = tarjetaEl.dataset.id
-    const accion = boton.dataset.accion
-    const normales = tarjetaEl.querySelector('.pedido-botones:not(.pedido-confirmar)')
-    const confirmar = tarjetaEl.querySelector('.pedido-confirmar')
-    mostrarError('')
-
-    // confirm() del navegador se bloquea en algunos entornos (apps, celulares),
-    // así que la confirmación es un paso dentro de la propia tarjeta.
-    if (accion === 'anular' || accion === 'cancelar') {
-      normales.hidden = accion === 'anular'
-      confirmar.hidden = accion === 'cancelar'
-      return
-    }
-
-    boton.disabled = true
-    if (accion === 'confirmar-anular') {
-      // cancel_order marca anulado y devuelve el stock en una sola operación.
-      const { error: err } = await supabase.rpc('cancel_order', { p_order_id: id })
-      if (err) mostrarError(`No se pudo anular: ${err.message}`)
-    } else {
-      const { error: err } = await supabase
-        .from('orders').update({ status: boton.dataset.estado }).eq('id', id)
-      if (err) mostrarError(`No se pudo cambiar el estado: ${err.message}`)
-    }
-    await cargar()
-  })
-
-  await cargar()
+  fecha.addEventListener('change', cargar)
+  cargar()
 }

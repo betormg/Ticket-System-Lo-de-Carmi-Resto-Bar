@@ -5,6 +5,7 @@ import {
   D, bus, TABLES, METHODS, KIND_ORDER, cargar, item, avail, hoy, openOrders, paidOn, acctTotal,
   remaining, accounts, acctItems, tstate, comprobante, enviarPedido, cambiarEstado, anularPedido,
   cobrar, guardarFactura, traducir, enviarPedidoCliente, despachar, marcarRecibido,
+  guardarStock, stockAnterior, guardarItem,
 } from './store.js'
 
 /* ================= Estado de la interfaz ================= */
@@ -14,7 +15,7 @@ const S = {
   view: 'panel', table: null, cart: [], note: '', cat: 'plato', q: '', cobro: null, method: 'Efectivo',
   amt: '', recv: '', modal: null, toast: null, goalMenu: false, goalv: '', b: null, pos: false, busy: false,
   fac: { invoice: '', ruc: '', razon: '' },
-  cli: null, dfil: 'curso',
+  cli: null, dfil: 'curso', ptab: 'mesas', edit: null,
   goal: parseInt(leer('lc_goal', '1500000'), 10) || 1500000, showGoal: leer('lc_showgoal', '1') !== '0',
 }
 let raiz = null
@@ -32,16 +33,16 @@ function toast(msg) {
 /* ================= Vistas ================= */
 const TITLES = {
   panel: ['Panel', ''],
-  salon: ['Salón', 'Elegí una mesa para tomar el pedido'],
+  salon: ['Pedidos', 'Mesas, delivery y para llevar'],
+  menu: ['Menú del día', 'Qué hay hoy y cuántas porciones'],
   pedido: ['Nuevo pedido', ''],
   cocina: ['Cocina', 'Comandas en curso'],
   caja: ['Caja', 'Cobros y tickets'],
-  delivery: ['Delivery', 'Pedidos de la web, delivery y para retirar'],
 }
 
 function topbar() {
   let [t, sub] = TITLES[S.view]
-  if (S.view === 'pedido') { t = S.cli ? 'Nuevo delivery' : S.table; sub = S.cli ? 'Datos del cliente, platos y enviá a cocina' : 'Nuevo pedido · sumá platos y enviá a cocina' }
+  if (S.view === 'pedido') { t = S.cli ? (S.cli.entrega === 'delivery' ? 'Nuevo delivery' : 'Nuevo para llevar') : S.table; sub = S.cli ? 'Datos del cliente, platos y enviá a cocina' : 'Nuevo pedido · sumá platos y enviá a cocina' }
   if (S.view === 'panel') {
     const d = new Date()
     try { sub = d.toLocaleDateString('es-PY', { weekday: 'long', day: 'numeric', month: 'long' }) } catch (e) { sub = '' }
@@ -79,8 +80,7 @@ VIEW.panel = () => {
   <div class="grid-dash">
     <section class="hot pad" style="position:relative">
       <div class="row between wrap"><div><p class="eyebrow">Ventas del turno</p><div class="big" data-count="${sold}" style="margin-top:8px">${gs(sold)}</div></div>
-      <div class="row"><button class="btn light" data-act="nav" data-v="salon">${ic('plus', 18)} Nuevo pedido</button>
-      <button class="iconbtn" style="background:rgba(255,255,255,.2);border-color:rgba(255,255,255,.35);color:#fff" data-act="goalmenu" aria-label="Opciones de la meta" aria-expanded="${S.goalMenu}">${ic('dots', 20)}</button></div></div>
+      <div class="row"><button class="iconbtn" style="background:rgba(255,255,255,.2);border-color:rgba(255,255,255,.35);color:#fff" data-act="goalmenu" aria-label="Opciones de la meta" aria-expanded="${S.goalMenu}">${ic('dots', 20)}</button></div></div>
       ${pop}${goalBlock}
       <div class="tiles">
         <div class="tile"><span class="muted" style="font-size:13px">Pedidos cobrados</span><b>${pagados.length}</b></div>
@@ -108,10 +108,45 @@ VIEW.panel = () => {
     <section class="glass pad col lift"><h3 class="disp" style="font-size:24px">Cuentas abiertas</h3>
       <div class="list">${acc.map((t) => { const s = tstate(t); return `<button class="li" data-act="cobrar" data-t="${esc(t)}" style="text-align:left"><span>${esc(t)} <span class="pill p-${pcls(s.k)}" style="margin-left:6px">${s.l}</span></span><b>${gs(remaining(t))}</b></button>` }).join('') || '<div class="empty">No hay cuentas abiertas</div>'}</div>
     </section>
-  </div></div>`
+  </div>
+  ${dockNuevo()}</div>`
 }
 
-VIEW.salon = () => `<div class="fade"><div class="legend">${[['libre', 'Libre'], ['en_cocina', 'En cocina'], ['listo', 'Listo para servir'], ['cobrar', 'Para cobrar']].map(([c, l]) => `<span class="pill p-${c}">${l}</span>`).join('')}</div>
+// Bloque fijo abajo del Panel: el botón que usa todo el personal.
+function dockNuevo() {
+  return `<section class="dock hot" aria-label="Nuevo pedido">
+    <div class="dock-tit">${ic('plus', 26)}<div><b>Nuevo pedido</b><span>Elegí de dónde es</span></div></div>
+    <div class="dock-btns">
+      <button class="dock-btn" data-act="nuevo" data-e="mesa">${ic('grid', 26)}<b>En mesa</b><span>Salón o barra</span></button>
+      <button class="dock-btn" data-act="nuevo" data-e="delivery">${ic('bike', 26)}<b>Delivery</b><span>Con dirección</span></button>
+      <button class="dock-btn" data-act="nuevo" data-e="retiro">${ic('bag', 26)}<b>Para llevar</b><span>Retira en el local</span></button>
+    </div></section>`
+}
+
+// Contadores de arriba en Pedidos
+function contadores() {
+  const vivos = D.orders.filter((o) => o.status !== 'anulado')
+  const curso = (e) => D.orders.filter((o) => o.entrega === e && !terminado(o)).length
+  const mesasAb = TABLES.filter((t) => openOrders(t).length).length
+  const tile = (n, l, extra = '') => `<div class="cnt ${extra}"><b data-count="${n}" data-plain>${n}</b><span>${l}</span></div>`
+  return `<section class="cnts">
+    ${tile(vivos.length, 'Pedidos hoy', 'cnt-main')}
+    ${tile(mesasAb, 'Mesas ocupadas')}
+    ${tile(curso('delivery'), 'Delivery en curso')}
+    ${tile(curso('retiro'), 'Para llevar en curso')}
+    ${tile(D.orders.filter((o) => o.status === 'pendiente' || o.status === 'en_cocina').length, 'En cocina')}
+  </section>`
+}
+const PTABS = [['mesas', 'Mesas', 'grid'], ['delivery', 'Delivery', 'bike'], ['retiro', 'Para llevar', 'bag']]
+VIEW.salon = () => {
+  const nCurso = (e) => D.orders.filter((o) => o.entrega === e && !terminado(o)).length
+  const tabs = `<div class="ptabs" role="tablist">${PTABS.map(([k, l, i]) => {
+    const n = k === 'mesas' ? TABLES.filter((t) => openOrders(t).length).length : nCurso(k)
+    return `<button class="ptab ${S.ptab === k ? 'on' : ''}" role="tab" aria-selected="${S.ptab === k}" data-act="ptab" data-t="${k}">${ic(i, 18)} ${l}${n ? `<em>${n}</em>` : ''}</button>`
+  }).join('')}</div>`
+  return `<div class="fade col" style="gap:18px">${contadores()}${tabs}${S.ptab === 'mesas' ? vistaMesas() : vistaClientes(S.ptab)}</div>`
+}
+const vistaMesas = () => `<div><div class="legend">${[['libre', 'Libre'], ['en_cocina', 'En cocina'], ['listo', 'Listo para servir'], ['cobrar', 'Para cobrar']].map(([c, l]) => `<span class="pill p-${c}">${l}</span>`).join('')}</div>
   <div class="tables">${TABLES.map((t) => {
     const s = tstate(t)
     const os = openOrders(t)
@@ -146,9 +181,9 @@ function menuGrid() {
 function clienteForm() {
   const c = S.cli
   return `<div class="cliform">
-    <div class="methods" role="radiogroup" aria-label="Tipo de entrega">${[['delivery', 'Delivery'], ['retiro', 'Para retirar']].map(([k, l]) => `<button class="method ${c.entrega === k ? 'on' : ''}" role="radio" aria-checked="${c.entrega === k}" data-act="entrega" data-e="${k}">${l}</button>`).join('')}</div>
-    <div><label class="lbl" for="cli-nombre">Nombre del cliente</label><input id="cli-nombre" class="field" data-bind="cli.nombre" value="${esc(c.nombre)}" autocomplete="off"></div>
-    <div><label class="lbl" for="cli-tel">Teléfono</label><input id="cli-tel" class="field" inputmode="tel" data-bind="cli.tel" value="${esc(c.tel)}" placeholder="0981 123 456"></div>
+    <div class="methods" role="radiogroup" aria-label="Tipo de entrega">${[['delivery', 'Delivery'], ['retiro', 'Para llevar']].map(([k, l]) => `<button class="method ${c.entrega === k ? 'on' : ''}" role="radio" aria-checked="${c.entrega === k}" data-act="entrega" data-e="${k}">${l}</button>`).join('')}</div>
+    <div><label class="lbl" for="cli-nombre">Nombre del cliente${c.entrega === 'retiro' ? ' (opcional)' : ''}</label><input id="cli-nombre" class="field" data-bind="cli.nombre" value="${esc(c.nombre)}" autocomplete="off"></div>
+    <div><label class="lbl" for="cli-tel">Teléfono${c.entrega === 'retiro' ? ' (opcional)' : ''}</label><input id="cli-tel" class="field" inputmode="tel" data-bind="cli.tel" value="${esc(c.tel)}" placeholder="0981 123 456"></div>
     ${c.entrega === 'delivery' ? `<div><label class="lbl" for="cli-dir">Dirección</label><input id="cli-dir" class="field" data-bind="cli.dir" value="${esc(c.dir)}" placeholder="Calle, número y referencia"></div>` : ''}
   </div>`
 }
@@ -156,8 +191,7 @@ function clienteForm() {
 function ticketPanel() {
   const prev = S.cli ? [] : acctItems(S.table)
   const lines = [...S.cart].sort((a, b) => (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9))
-  const volver = S.cli ? ['delivery', 'Delivery'] : ['salon', 'Salón']
-  return `<div class="row between"><div><p class="eyebrow">Pedido para</p><h2 class="disp" style="font-size:30px">${S.cli ? (S.cli.entrega === 'delivery' ? 'Delivery' : 'Para retirar') : esc(S.table)}</h2></div><button class="btn light small" data-act="nav" data-v="${volver[0]}">${ic('back', 16)} ${volver[1]}</button></div>
+  return `<div class="row between"><div><p class="eyebrow">Pedido para</p><h2 class="disp" style="font-size:30px">${S.cli ? (S.cli.entrega === 'delivery' ? 'Delivery' : 'Para llevar') : esc(S.table)}</h2></div><button class="btn light small" data-act="nav" data-v="salon">${ic('back', 16)} Pedidos</button></div>
   ${S.cli ? clienteForm() : ''}
   ${prev.length ? `<div style="background:rgba(255,255,255,.14);border-radius:18px;padding:12px 14px"><p class="eyebrow" style="margin-bottom:6px">Ya pedido en esta cuenta</p>${prev.map((i) => `<div class="prev"><span>${i.qty} × ${esc(i.name)}${i.guarn ? ' · ' + esc(i.guarn) : ''}</span><span>${gs(i.qty * i.price)}</span></div>`).join('')}</div>` : ''}
   <div>${lines.length ? lines.map((i) => `<div class="tline"><div><div style="font-weight:700">${esc(i.name)}${i.kind !== 'plato' ? `<span class="tag">${i.kind}</span>` : ''}</div><div class="muted" style="font-size:13px">${i.guarn ? 'con ' + esc(i.guarn) + ' · ' : ''}${gs(i.price)} c/u</div></div>
@@ -220,7 +254,7 @@ function builderHTML() {
 // En "Listos", el último paso depende del tipo: mesa (entregado), delivery (salió) o retiro (retiró).
 function ultimoPaso(o, st, next, btn) {
   if (st === 'listo' && o.entrega === 'delivery') return `<button class="btn primary small" data-act="despachar" data-id="${o.id}">${ic('bike', 16)} Salió con el delivery</button>`
-  if (st === 'listo' && o.entrega === 'retiro') return `<button class="btn primary small" data-act="recibido" data-id="${o.id}">${ic('check', 16)} Lo retiró</button>`
+  if (st === 'listo' && o.entrega === 'retiro') return `<button class="btn primary small" data-act="recibido" data-id="${o.id}">${ic('check', 16)} Entregado al cliente</button>`
   return `<button class="btn primary small" data-act="advance" data-id="${o.id}" data-to="${next}">${btn} ${ic('arrow', 16)}</button>`
 }
 VIEW.cocina = () => {
@@ -230,7 +264,7 @@ VIEW.cocina = () => {
     ${os.map((o) => {
       const m = mins(o.createdAt)
       const its = [...o.items].sort((a, b) => (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9))
-      const quien = o.entrega ? `${o.entrega === 'delivery' ? 'Delivery' : 'Retiro'}${o.customer ? ' · ' + o.customer : ''}` : o.table
+      const quien = o.entrega ? `${o.entrega === 'delivery' ? 'Delivery' : 'Para llevar'}${o.customer ? ' · ' + o.customer : ''}` : o.table
       return `<article class="kcard"><div class="row between"><b style="font-size:17px">#${o.no} · ${esc(quien)}</b><span class="pill ${m >= 15 ? 'p-late' : 'p-libre'}">${ic('clock', 12)} ${m} min</span></div>
       <div>${its.map((i) => `<div class="it"><b>${i.qty}×</b><span>${esc(i.name)}${i.guarn ? ` <small>· ${esc(i.guarn)}</small>` : ''}${i.kind !== 'plato' ? `<span class="tag">${i.kind}</span>` : ''}</span></div>`).join('')}</div>
       ${o.note ? `<div class="knote">Nota: ${esc(o.note)}</div>` : ''}
@@ -245,7 +279,7 @@ VIEW.cocina = () => {
 // Estado visible de un pedido de delivery o para retirar.
 function dstate(o) {
   if (o.status === 'anulado') return { k: 'anulado', l: 'Anulado' }
-  if (o.deliveredAt) return { k: 'libre', l: o.entrega === 'retiro' ? 'Retirado' : 'Entregado' }
+  if (o.deliveredAt) return { k: 'libre', l: 'Entregado' }
   if (o.dispatchedAt) return { k: 'cobrar', l: 'En camino' }
   if (o.status === 'listo') return { k: 'listo', l: o.entrega === 'retiro' ? 'Listo para retirar' : 'Listo para salir' }
   if (o.status === 'en_cocina') return { k: 'en_cocina', l: 'En cocina' }
@@ -274,11 +308,11 @@ function dcard(o) {
   else if (o.status === 'en_cocina') paso = `<button class="btn primary small" data-act="advance" data-id="${o.id}" data-to="listo">${ic('check', 16)} Marcar listo</button>`
   else if (o.status !== 'anulado' && !o.deliveredAt) {
     if (o.entrega === 'delivery' && !o.dispatchedAt) paso = `<button class="btn primary small" data-act="despachar" data-id="${o.id}">${ic('bike', 16)} Salió</button>`
-    else paso = `<button class="btn primary small" data-act="recibido" data-id="${o.id}">${ic('check', 16)} ${o.entrega === 'retiro' ? 'Lo retiró' : 'Entregado'}</button>`
+    else paso = `<button class="btn primary small" data-act="recibido" data-id="${o.id}">${ic('check', 16)} Entregado</button>`
   }
   return `<article class="kcard dcard ${o.web && o.status === 'pendiente' ? 'nuevo' : ''}">
-    <div class="row between"><b style="font-size:17px">#${o.no} · ${o.entrega === 'retiro' ? 'Retiro' : 'Delivery'}${o.web ? '<span class="tag tag-web">Web</span>' : ''}</b><span class="pill p-${st.k}">${st.l}</span></div>
-    <div class="dcli"><span><b>${esc(o.customer || 'Sin nombre')}</b>${o.phone ? ` · <a href="tel:${esc(o.phone)}">${esc(o.phone)}</a>` : ''}</span>
+    <div class="row between"><b style="font-size:17px">#${o.no} · ${o.entrega === 'retiro' ? 'Para llevar' : 'Delivery'}${o.web ? '<span class="tag tag-web">Web</span>' : ''}</b><span class="pill p-${st.k}">${st.l}</span></div>
+    <div class="dcli"><span><b>${esc(o.customer || (o.entrega === 'retiro' ? 'Cliente en el local' : 'Sin nombre'))}</b>${o.phone ? ` · <a href="tel:${esc(o.phone)}">${esc(o.phone)}</a>` : ''}</span>
       ${o.address ? `<a class="dir" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.address + ', Asunción, Paraguay')}" target="_blank" rel="noopener">${ic('pin', 14)} ${esc(o.address)}</a>` : ''}
       <span class="muted" style="font-size:12px">${hhmm(o.createdAt)} · hace ${mins(o.createdAt)} min</span></div>
     <div>${its.map((i) => `<div class="it"><b>${i.qty}×</b><span>${esc(i.name)}${i.guarn ? ` <small>· ${esc(i.guarn)}</small>` : ''}</span></div>`).join('')}</div>
@@ -287,22 +321,75 @@ function dcard(o) {
     ${o.status === 'anulado' ? '' : `<div class="row wrap">${paso}${o.phone ? `<a class="btn ghost small" href="${waAviso(o)}" target="_blank" rel="noopener">${ic('chat', 16)} WhatsApp</a>` : ''}${o.status === 'pendiente' && !o.paid ? `<button class="btn ghost small" data-act="anular" data-id="${o.id}">${ic('x', 16)} Anular</button>` : ''}</div>`}
   </article>`
 }
-VIEW.delivery = () => {
-  const todos = D.orders.filter((o) => o.entrega).sort((a, b) => b.createdAt - a.createdAt)
+function vistaClientes(e) {
+  const todos = D.orders.filter((o) => o.entrega === e).sort((a, b) => b.createdAt - a.createdAt)
   const enCurso = todos.filter((o) => !terminado(o))
   const list = S.dfil === 'curso' ? enCurso : todos.filter(terminado)
-  const n = (f) => todos.filter(f).length
-  return `<div class="fade col" style="gap:18px">
+  const nombre = e === 'delivery' ? 'delivery' : 'para llevar'
+  return `<div class="col" style="gap:18px">
     <section class="glass pad row between wrap">
       <div class="chips" role="tablist">
         <button class="chip ${S.dfil === 'curso' ? 'on' : ''}" data-act="dfil" data-f="curso">En curso (${enCurso.length})</button>
         <button class="chip ${S.dfil === 'fin' ? 'on' : ''}" data-act="dfil" data-f="fin">Terminados (${todos.length - enCurso.length})</button>
       </div>
-      <div class="row wrap"><span class="muted" style="font-size:13px">Web hoy: <b>${n((o) => o.web && o.status !== 'anulado')}</b> · En camino: <b>${n((o) => o.dispatchedAt && !o.deliveredAt && o.status !== 'anulado')}</b></span>
-      <button class="btn primary" data-act="nuevodel">${ic('plus', 18)} Nuevo delivery</button></div>
+      <div class="row wrap"><span class="muted" style="font-size:13px">Desde la web hoy: <b>${todos.filter((o) => o.web && o.status !== 'anulado').length}</b></span>
+      <button class="btn primary" data-act="nuevo" data-e="${e}">${ic('plus', 18)} Nuevo ${nombre}</button></div>
     </section>
-    <div class="dgrid">${list.map(dcard).join('') || `<div class="glass pad empty" style="grid-column:1/-1">${S.dfil === 'curso' ? 'No hay pedidos de delivery ni para retirar en curso.<br>Los pedidos de la web aparecen acá solos.' : 'Todavía no hay pedidos terminados hoy.'}</div>`}</div>
+    <div class="dgrid">${list.map(dcard).join('') || `<div class="glass pad empty" style="grid-column:1/-1">${S.dfil === 'curso' ? `No hay pedidos de ${nombre} en curso.<br>Los que entran por la web aparecen acá solos.` : 'Todavía no hay pedidos terminados hoy.'}</div>`}</div>
   </div>`
+}
+
+/* ---- Menú del día: catálogo + porciones de hoy en una sola pantalla ---- */
+const KINDS = [
+  ['plato', 'Platos del día', 'Porciones disponibles de cada plato. Vacío = no hay hoy.'],
+  ['guarnicion', 'Guarniciones de hoy', 'Tildá las que hay. Se ofrecen con todos los platos.'],
+  ['bebida', 'Bebidas', 'Unidades disponibles hoy.'],
+  ['postre', 'Postres', 'Porciones disponibles hoy.'],
+]
+function menuRow(m) {
+  const s = D.stock[m.id]
+  const acciones = `<button type="button" class="x" data-act="editar" data-id="${m.id}" aria-label="Editar ${esc(m.name)}">${ic('pencil', 16)}</button><button type="button" class="x" data-act="deact" data-id="${m.id}" aria-label="Sacar ${esc(m.name)} del catálogo">${ic('x', 16)}</button>`
+  const web = m.show_on_web ? '' : ' · no sale en la web'
+  if (m.kind === 'guarnicion') {
+    return `<label class="mrow"><span class="info"><b>${esc(m.name)}</b><span>${m.price > 0 ? '+' + gs(m.price) + ' de recargo' : 'Incluida'}${web}</span></span>
+      <span class="row"><input type="checkbox" data-stock="guarn" data-id="${m.id}" ${s && s.init > 0 ? 'checked' : ''} aria-label="Hay ${esc(m.name)} hoy">${acciones}</span></label>`
+  }
+  return `<div class="mrow"><span class="info"><b>${esc(m.name)}</b><span>${gs(m.price)}${s && s.sold ? ' · vendidas ' + s.sold : ''}${web}</span></span>
+    <span class="row"><input class="field" type="number" inputmode="numeric" min="${s ? s.sold : 0}" step="1" data-stock="qty" data-id="${m.id}" value="${s && s.init ? s.init : ''}" placeholder="0" aria-label="Porciones de ${esc(m.name)} hoy">${acciones}</span></div>`
+}
+VIEW.menu = () => {
+  const activos = D.catalogo.filter((m) => m.active)
+  const off = D.catalogo.filter((m) => !m.active)
+  const sect = ([kind, title, hint]) => `<section class="glass pad col"><div><h2 class="disp" style="font-size:28px">${title}</h2><p class="muted" style="font-size:13px;margin-top:4px">${hint}</p></div>
+    <div class="list">${activos.filter((m) => m.kind === kind).map(menuRow).join('') || '<div class="empty">Todavía no cargaste ninguno</div>'}</div></section>`
+  return `<div class="fade col" style="gap:20px">
+  <section class="glass pad row between wrap"><div><b style="font-size:16px">Se guarda solo mientras escribís. <span id="menu-estado" class="muted" style="font-weight:600;font-size:13px"></span></b><p class="muted" style="font-size:14px;margin-top:4px">Lo que cargues acá es lo que se puede pedir hoy en el local y en la web. Mañana arranca vacío y podés repetir el de ayer con un toque.</p></div>
+    <button class="btn primary" data-act="copyprev" ${S.busy ? 'disabled' : ''}>${ic('copy', 16)} Cargar el menú de ayer</button></section>
+  <div class="mgrid">${KINDS.map(sect).join('')}</div>
+  <section class="glass pad col"><h2 class="disp" style="font-size:28px">Agregar al catálogo</h2>
+    <div class="addform">
+      <div><label class="lbl" for="nk">Tipo</label><select id="nk" class="field"><option value="plato">Plato</option><option value="guarnicion">Guarnición</option><option value="bebida">Bebida</option><option value="postre">Postre</option></select></div>
+      <div><label class="lbl" for="nn">Nombre</label><input id="nn" class="field" placeholder="Ej: Sopa de fideos"></div>
+      <div><label class="lbl" for="np">Precio o recargo (Gs.)</label><input id="np" class="field" inputmode="numeric" placeholder="0"></div>
+      <button class="btn primary" data-act="additem">${ic('plus', 16)} Agregar</button></div>
+    <p class="muted" style="font-size:13px">Para una guarnición el precio es el recargo (0 = viene incluida). Con el lápiz cargás descripción y foto para la web.</p>
+  </section>
+  ${off.length ? `<section class="glass pad col"><h2 class="disp" style="font-size:24px">Sacados del catálogo</h2><div class="chips">${off.map((m) => `<button class="chip" data-act="react" data-id="${m.id}">${ic('plus', 14)} ${esc(m.name)}</button>`).join('')}</div></section>` : ''}
+  </div>`
+}
+function editHTML() {
+  const e = S.edit
+  return `<div class="overlay"><div class="builder" role="dialog" aria-label="Editar ${esc(e.name)}">
+    <div class="row between"><div><p class="eyebrow">Editar</p><h2 class="disp" style="font-size:30px">${esc(e.name || 'Ítem')}</h2></div><button class="iconbtn" data-act="editcancel" aria-label="Cerrar">${ic('x', 20)}</button></div>
+    <div class="editgrid">
+      <div><label class="lbl" for="e-name">Nombre</label><input id="e-name" class="field" data-bind="edit.name" value="${esc(e.name)}"></div>
+      <div><label class="lbl" for="e-price">${e.kind === 'guarnicion' ? 'Recargo (Gs.)' : 'Precio (Gs.)'}</label><input id="e-price" class="field" inputmode="numeric" data-bind="edit.price" value="${esc(e.price)}"></div>
+      <div style="grid-column:1/-1"><label class="lbl" for="e-desc">Descripción (se ve en la web)</label><textarea id="e-desc" class="field" rows="2" data-bind="edit.description">${esc(e.description)}</textarea></div>
+      <div style="grid-column:1/-1"><label class="lbl" for="e-img">Link de la foto (opcional)</label><input id="e-img" class="field" data-bind="edit.image_url" value="${esc(e.image_url)}" placeholder="https://..."></div>
+      <label class="mrow" style="grid-column:1/-1"><span class="info"><b>Mostrar en la web</b><span>Si lo apagás, solo se puede pedir en el local</span></span><input type="checkbox" data-bind="edit.show_on_web" ${e.show_on_web ? 'checked' : ''}></label>
+    </div>
+    <div class="row" style="justify-content:flex-end"><button class="btn ghost" data-act="editcancel">Cancelar</button><button class="btn primary" data-act="editsave" ${S.busy ? 'disabled' : ''}>${ic('check', 16)} Guardar</button></div>
+  </div></div>`
 }
 
 /* ---- Caja ---- */
@@ -361,6 +448,7 @@ function receiptText(r) {
 }
 function modal() {
   if (S.b) return builderHTML()
+  if (S.edit) return editHTML()
   if (!S.modal) return ''
   const r = S.modal
   return `<div class="overlay" data-act="closemodal"><div class="receipt" role="dialog" aria-label="Ticket ${esc(r.no)}">
@@ -383,7 +471,7 @@ function render() {
   if (!D.cargado) { raiz.innerHTML = `${topbar()}<div class="empty">Cargando…</div>`; return }
   const first = PREV.view === null
   const animView = first || PREV.view !== S.view || PREV.table !== S.table
-  const modalOpen = !!(S.b || S.modal)
+  const modalOpen = !!(S.b || S.modal || S.edit)
   const animModal = modalOpen && !PREV.modal
   const step = S.b ? S.b.step : null
   const animStep = S.b && PREV.step !== step
@@ -394,7 +482,7 @@ function render() {
   raiz.innerHTML = `${topbar()}<section id="view" class="${animView ? 'enter' : ''}">${VIEW[S.view]()}</section>${m}${S.toast ? `<div class="toast${animToast ? ' t-in' : ''}" role="status">${esc(S.toast)}</div>` : ''}`
   PREV = { view: S.view, table: S.table, modal: modalOpen, step, toast: S.toast }
   window.scrollTo(0, y)
-  if (animView && (S.view === 'panel' || S.view === 'caja')) contarArriba(raiz)
+  if (animView && (S.view === 'panel' || S.view === 'caja' || S.view === 'salon')) contarArriba(raiz)
 }
 
 /* ================= Acciones ================= */
@@ -417,7 +505,52 @@ async function hacerPago(t, metodo, monto, recibido) {
 }
 const ACT = {
   nav(d) { if (d.v !== 'pedido') S.cli = null; S.view = d.v; S.goalMenu = false; S.q = ''; S.pos = false; render(); window.scrollTo(0, 0) },
-  nuevodel() { S.cli = { nombre: '', tel: '', dir: '', entrega: 'delivery' }; S.table = 'Nuevo delivery'; S.cart = []; S.note = ''; S.q = ''; S.cat = 'plato'; S.view = 'pedido'; render(); window.scrollTo(0, 0) },
+  nuevo(d) {
+    if (d.e === 'mesa') { S.view = 'salon'; S.ptab = 'mesas'; toast('Elegí la mesa'); render(); window.scrollTo(0, 0); return }
+    S.cli = { nombre: '', tel: '', dir: '', entrega: d.e }; S.table = 'Nuevo'; S.cart = []; S.note = ''; S.q = ''; S.cat = 'plato'; S.view = 'pedido'; render(); window.scrollTo(0, 0)
+  },
+  ptab(d) { S.ptab = d.t; S.dfil = 'curso'; render() },
+  async copyprev() {
+    if (S.busy) return
+    S.busy = true; render()
+    try {
+      const prev = await stockAnterior()
+      const activos = new Set(D.catalogo.filter((m) => m.active).map((m) => m.id))
+      const lista = prev.filter((r) => activos.has(r.item_id) && !(D.stock[r.item_id]?.init > 0) && r.qty_initial > 0).map((r) => ({ id: r.item_id, qty: r.qty_initial }))
+      if (!prev.length) toast('No hay un menú anterior cargado')
+      else if (!lista.length) toast('Ya está todo cargado')
+      else { await guardarStock(lista); toast(`Listo: ${lista.length} ítems del ${prev[0].stock_date.split('-').reverse().slice(0, 2).join('/')}`) }
+    } catch (e) { toast(traducir(e)) }
+    S.busy = false; render()
+  },
+  async additem() {
+    const kind = $('#nk').value; const name = $('#nn').value.trim(); const price = parseInt(($('#np').value || '0').replace(/\D/g, ''), 10) || 0
+    if (name.length < 2) { toast('Escribí el nombre'); render(); return }
+    if (kind !== 'guarnicion' && price <= 0) { toast('Poné el precio'); render(); return }
+    try { await guardarItem(null, { kind, name, price, show_on_web: true }); toast(name + ' agregado al catálogo') } catch (e) { toast(traducir(e)) }
+    render()
+  },
+  async deact(d) { const m = D.catalogo.find((x) => x.id === d.id); try { await guardarItem(d.id, { active: false }); toast((m ? m.name : 'Ítem') + ' sacado del catálogo') } catch (e) { toast(traducir(e)) } render() },
+  async react(d) { try { await guardarItem(d.id, { active: true }) } catch (e) { toast(traducir(e)) } render() },
+  editar(d) {
+    const m = D.catalogo.find((x) => x.id === d.id)
+    if (!m) return
+    S.edit = { id: m.id, kind: m.kind, name: m.name, price: String(m.price), description: m.description || '', image_url: m.image_url || '', show_on_web: m.show_on_web !== false }
+    render()
+  },
+  editcancel() { S.edit = null; render() },
+  async editsave() {
+    const e = S.edit
+    if (!e || S.busy) return
+    const price = parseInt(String(e.price).replace(/\D/g, ''), 10) || 0
+    if (e.name.trim().length < 2) { toast('Escribí el nombre'); render(); return }
+    S.busy = true; render()
+    try {
+      await guardarItem(e.id, { name: e.name.trim(), price, description: e.description.trim() || null, image_url: e.image_url.trim() || null, show_on_web: e.show_on_web })
+      S.edit = null; toast('Cambios guardados')
+    } catch (err) { toast(traducir(err)) }
+    S.busy = false; render()
+  },
   entrega(d) { S.cli.entrega = d.e; refreshPedido() },
   dfil(d) { S.dfil = d.f; render() },
   async despachar(d) {
@@ -425,7 +558,7 @@ const ACT = {
     render()
   },
   async recibido(d) {
-    try { await marcarRecibido(d.id); const o = D.orders.find((x) => x.id === d.id); toast('#' + (o ? o.no : '') + (o && o.entrega === 'retiro' ? ' retirado' : ' entregado')) } catch (e) { toast(traducir(e)) }
+    try { await marcarRecibido(d.id); const o = D.orders.find((x) => x.id === d.id); toast('#' + (o ? o.no : '') + ' entregado') } catch (e) { toast(traducir(e)) }
     render()
   },
   mesa(d) { S.cli = null; S.table = d.t; S.cart = []; S.note = ''; S.q = ''; S.cat = 'plato'; S.view = 'pedido'; render(); window.scrollTo(0, 0) },
@@ -466,20 +599,23 @@ const ACT = {
     for (const id in need) { if (need[id] > avail(id)) { toast('No alcanza el stock de ' + item(id).name); render(); return } }
     if (S.cli) {
       const c = S.cli
-      if (c.nombre.trim().length < 2) { toast('Escribí el nombre del cliente'); render(); return }
-      if (c.tel.replace(/\D/g, '').length < 6) { toast('Escribí el teléfono del cliente'); render(); return }
-      if (c.entrega === 'delivery' && !c.dir.trim()) { toast('Para delivery hace falta la dirección'); render(); return }
+      const dig = c.tel.replace(/\D/g, '').length
+      if (c.entrega === 'delivery') {
+        if (c.nombre.trim().length < 2) { toast('Escribí el nombre del cliente'); render(); return }
+        if (dig < 6) { toast('Escribí el teléfono del cliente'); render(); return }
+        if (!c.dir.trim()) { toast('Para delivery hace falta la dirección'); render(); return }
+      } else if (dig > 0 && dig < 6) { toast('Revisá el teléfono o dejalo vacío'); render(); return }
     }
     S.busy = true; refreshPedido()
     try {
       if (S.cli) {
         const o = await enviarPedidoCliente(S.cli, S.cart, S.note.trim())
-        toast('Pedido #' + o.ticket_no + ' enviado a cocina · ' + (S.cli.entrega === 'delivery' ? 'Delivery' : 'Retiro'))
-        S.cli = null; S.view = 'delivery'
+        toast('Pedido #' + o.ticket_no + ' enviado a cocina · ' + (S.cli.entrega === 'delivery' ? 'Delivery' : 'Para llevar'))
+        S.ptab = S.cli.entrega; S.dfil = 'curso'; S.cli = null; S.view = 'salon'
       } else {
         const o = await enviarPedido(S.table, S.cart, S.note.trim())
         toast('Pedido #' + o.ticket_no + ' enviado a cocina · ' + S.table)
-        S.view = 'salon'
+        S.view = 'salon'; S.ptab = 'mesas'
       }
       S.cart = []; S.note = ''
     } catch (e) { toast(traducir(e)); await cargar() }
@@ -556,12 +692,40 @@ function onClick(e) {
   if (t.dataset.act !== 'closemodal') e.stopPropagation()
   fn(t.dataset, e)
 }
+// Porciones del Menú del día: se guardan solas (con una pausa corta mientras escribís).
+const pendientes = new Map()
+let stockTimer = null
+function onStock(t) {
+  const id = t.dataset.id
+  let qty
+  if (t.dataset.stock === 'guarn') qty = t.checked ? 1 : 0
+  else {
+    t.value = t.value.replace(/\D/g, '')
+    qty = parseInt(t.value || '0', 10) || 0
+    const vendidas = D.stock[id]?.sold || 0
+    if (qty < vendidas) qty = vendidas
+  }
+  pendientes.set(id, qty)
+  clearTimeout(stockTimer)
+  stockTimer = setTimeout(async () => {
+    const lista = [...pendientes].map(([i, q]) => ({ id: i, qty: q }))
+    pendientes.clear()
+    const estado = (txt) => { const el = $('#menu-estado'); if (el) el.textContent = txt }
+    estado('Guardando…')
+    try { await guardarStock(lista); estado('Guardado ✓') } catch (err) { estado(''); toast(traducir(err)); render(); return }
+    // Si sigue escribiendo no redibujamos (perdería el cursor); al salir del campo se actualiza.
+    const a = document.activeElement
+    if (!(a && a.dataset && a.dataset.stock === 'qty')) render()
+  }, t.dataset.stock === 'guarn' ? 0 : 700)
+}
 function onInput(e) {
   const t = e.target
+  if (t.dataset && t.dataset.stock) { onStock(t); return }
   const b = t.dataset && t.dataset.bind
   if (!b) return
   if (b.startsWith('fac.')) { S.fac[b.slice(4)] = t.value; return }
   if (b.startsWith('cli.')) { if (S.cli) S.cli[b.slice(4)] = t.value; return }
+  if (b.startsWith('edit.')) { if (S.edit) S.edit[b.slice(5)] = t.type === 'checkbox' ? t.checked : t.value; return }
   if (b === 'amt' || b === 'recv' || b === 'goalv') { t.value = t.value.replace(/\D/g, '') }
   S[b] = t.value
   if (b === 'q') { const g = $('#menuGrid'); if (g) g.innerHTML = menuGrid() }
@@ -582,9 +746,12 @@ bus.addEventListener('datos', () => {
   if (!raiz || !document.contains(raiz)) return
   const a = document.activeElement
   if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && raiz.contains(a)) return
-  if (S.b || S.modal || S.pos || S.busy) return
+  if (S.b || S.modal || S.edit || S.pos || S.busy) return
   render()
 })
+
+// main.js la usa para abrir Pedidos en la pestaña correcta (por ejemplo, al tocar el aviso de un pedido web).
+export function abrirPestana(t) { S.ptab = t; S.dfil = 'curso' }
 
 // Punto de entrada: main.js lo llama al tocar Panel, Salón, Cocina o Caja.
 export function mostrarOperativo(contenedor, vista) {
@@ -595,6 +762,7 @@ export function mostrarOperativo(contenedor, vista) {
   PREV = { view: null, table: null, modal: false, step: null, toast: null }
   raiz.addEventListener('click', onClick)
   raiz.addEventListener('input', onInput)
+  raiz.addEventListener('focusout', (e) => { if (e.target.dataset && e.target.dataset.stock === 'qty' && !pendientes.size) setTimeout(() => { const a = document.activeElement; if (!(a && a.dataset && a.dataset.stock)) render() }, 50) })
   render()
   if (!D.cargado) cargar().then(() => render())
   else cargar() // refresco inmediato al entrar

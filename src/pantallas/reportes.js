@@ -1,7 +1,7 @@
 // Pantalla de Reportes: ventas de un día (total y por forma de pago) y ranking de platos.
 import { supabase } from '../supabase.js'
 import { formatearGs, escaparHtml } from '../utils.js'
-import { hoyAsuncion } from './stock.js'
+import { hoyAsuncion } from '../ui.js'
 
 export async function mostrarReportes(contenedor) {
   contenedor.innerHTML = `

@@ -37,6 +37,8 @@ const ICONS = {
   bike: '<circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5V14l-3-3 4-3 2 3h2"/>',
   pin: '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
   chat: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+  bag: '<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/>',
+  pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
   dots: '<circle cx="12" cy="5" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="19" r="1.6" fill="currentColor"/>',
 }
 export const ic = (n, s = 20) =>
@@ -53,9 +55,16 @@ export function contarArriba(raiz) {
     const dur = 1100
     const paso = (t) => {
       const k = Math.min(1, (t - t0) / dur)
-      el.textContent = gs(Math.round(hasta * (1 - Math.pow(1 - k, 3))))
+      const n = Math.round(hasta * (1 - Math.pow(1 - k, 3)))
+      el.textContent = el.hasAttribute('data-plain') ? String(n) : gs(n)
       if (k < 1) requestAnimationFrame(paso)
     }
     requestAnimationFrame(paso)
   })
+}
+
+// Fecha de hoy en Asunción como "AAAA-MM-DD". El locale 'sv-SE' da justo ese
+// formato, y timeZone evita que a la noche "hoy" cambie según la hora del celular.
+export function hoyAsuncion() {
+  return new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Asuncion' })
 }

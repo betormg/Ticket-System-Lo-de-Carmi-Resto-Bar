@@ -1,7 +1,7 @@
 // Datos del día + acciones contra Supabase. Todas las pantallas operativas
 // (Panel, Salón, Cocina, Caja) leen de acá, así que se mantienen sincronizadas.
 import { supabase } from './supabase.js'
-import { hoyAsuncion } from './pantallas/stock.js'
+import { hoyAsuncion } from './ui.js'
 
 // Mesas y puestos de cobro. Para sumar una mesa alcanza con agregarla acá.
 // Delivery y pedidos para retirar no son mesas: cada uno es su propia cuenta (apartado Delivery).
@@ -12,7 +12,7 @@ const DE_DB = { efectivo: 'Efectivo', transferencia: 'Transferencia', tarjeta: '
 export const KIND_ORDER = { plato: 0, bebida: 1, postre: 2 }
 
 export const bus = new EventTarget()
-export const D = { menu: [], stock: {}, orders: [], day: '', cargado: false, error: null }
+export const D = { menu: [], catalogo: [], stock: {}, orders: [], day: '', cargado: false, error: null }
 let ultimo = ''
 
 // Si falta aplicar la migración SQL, lo decimos claro en lugar de romper.
@@ -29,15 +29,16 @@ function describirError(err) {
 // Trae stock y pedidos del día. Devuelve true si algo cambió.
 export async function cargar() {
   const hoy = hoyAsuncion()
-  const [st, od] = await Promise.all([
+  const [st, od, cat] = await Promise.all([
     supabase.from('daily_stock').select('item_id, qty_initial, qty_sold, menu_items(*)').eq('stock_date', hoy),
     supabase
       .from('orders')
       .select('*, order_items(item_id, qty, unit_price, guarnicion, menu_items(name, kind)), order_payments(method, amount, received, change, created_at)')
       .eq('order_date', hoy)
       .order('ticket_no'),
+    supabase.from('menu_items').select('*').order('name'),
   ])
-  const err = st.error || od.error
+  const err = st.error || od.error || cat.error
   if (err) {
     D.error = describirError(err)
     bus.dispatchEvent(new Event('datos'))
@@ -48,6 +49,7 @@ export async function cargar() {
   D.menu = st.data
     .filter((s) => s.menu_items)
     .map((s) => ({ id: s.item_id, kind: s.menu_items.kind, name: s.menu_items.name, price: s.menu_items.price, active: s.menu_items.active }))
+  D.catalogo = cat.data
   D.stock = Object.fromEntries(st.data.map((s) => [s.item_id, { init: s.qty_initial, sold: s.qty_sold }]))
   D.orders = od.data.map((o) => {
     const pays = (o.order_payments || []).map((p) => ({
@@ -60,7 +62,7 @@ export async function cargar() {
     }
     // Sin mesa: delivery, para retirar o pedido viejo. Cada uno es su propia cuenta.
     const entrega = o.table_name ? null : o.channel === 'delivery' ? 'delivery' : o.channel === 'vianda' ? 'retiro' : null
-    const etiqueta = entrega === 'delivery' ? 'Delivery' : entrega === 'retiro' ? 'Retiro' : 'Pedido'
+    const etiqueta = entrega === 'delivery' ? 'Delivery' : entrega === 'retiro' ? 'Para llevar' : 'Pedido'
     return {
       id: o.id, no: o.ticket_no, table: o.table_name || `${etiqueta} #${o.ticket_no}`,
       entrega, web: o.source === 'web', phone: o.customer_phone || '', address: o.delivery_address || '',
@@ -76,7 +78,7 @@ export async function cargar() {
     }
   })
   D.cargado = true
-  const firma = JSON.stringify([D.menu, D.stock, D.orders])
+  const firma = JSON.stringify([D.menu, D.catalogo, D.stock, D.orders])
   const cambio = firma !== ultimo
   ultimo = firma
   if (cambio) bus.dispatchEvent(new Event('datos'))
@@ -167,11 +169,41 @@ export async function enviarPedido(mesa, carrito, nota) {
   await cargar()
   return data
 }
-// Delivery o para retirar (también lo usa la web, sin sesión).
+// ---- Menú del día ----
+// Porciones de hoy. Nunca menos de lo ya vendido (la base lo impide igual).
+export async function guardarStock(lista) {
+  const items = lista.map(({ id, qty }) => ({ item_id: id, qty: Math.max(qty, D.stock[id]?.sold || 0) }))
+  if (!items.length) return
+  const { error } = await supabase.rpc('set_daily_stock', { p_items: items, p_date: hoyAsuncion() })
+  if (error) throw error
+  await cargar()
+}
+// Último día anterior a hoy con porciones cargadas.
+export async function stockAnterior() {
+  const { data, error } = await supabase.from('daily_stock')
+    .select('stock_date, item_id, qty_initial').lt('stock_date', hoyAsuncion())
+    .order('stock_date', { ascending: false }).limit(300)
+  if (error) throw error
+  if (!data.length) return []
+  const dia = data[0].stock_date
+  return data.filter((r) => r.stock_date === dia)
+}
+const CATEGORIA = { plato: 'Platos', guarnicion: 'Guarniciones', bebida: 'Bebidas', postre: 'Postres' }
+export async function guardarItem(id, campos) {
+  const datos = { ...campos }
+  if (datos.kind) datos.category = CATEGORIA[datos.kind]
+  const { error } = id
+    ? await supabase.from('menu_items').update(datos).eq('id', id)
+    : await supabase.from('menu_items').insert({ ...datos, active: true })
+  if (error) throw error
+  await cargar()
+}
+
+// Delivery o para llevar (también lo usa la web, sin sesión).
 export async function enviarPedidoCliente(cliente, carrito, nota) {
   const items = carrito.map((l) => ({ item_id: l.id, qty: l.qty, guarnicion_id: l.guarnId || null }))
   const { data, error } = await supabase.rpc('crear_pedido_cliente', {
-    p_nombre: cliente.nombre, p_telefono: cliente.tel, p_entrega: cliente.entrega,
+    p_nombre: cliente.nombre.trim(), p_telefono: cliente.tel.trim(), p_entrega: cliente.entrega,
     p_direccion: cliente.entrega === 'delivery' ? cliente.dir : null, p_notas: nota || null, p_items: items,
   })
   if (error) throw error
