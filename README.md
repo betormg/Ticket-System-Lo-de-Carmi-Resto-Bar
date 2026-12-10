@@ -1,8 +1,9 @@
 # Caja Lo de Carmi
 
 Sistema de pedidos para **Lo de Carmi Resto Bar** (comida casera, Asunción, Paraguay).
-Se usa desde una computadora o un celular para tomar pedidos, controlar las porciones
-del día y ver las ventas. Es todo digital: no usa impresora.
+Se usa desde una computadora o un celular para tomar pedidos por mesa, pasarlos a cocina,
+cobrar (pagos divididos, vuelto, POS) y ver las ventas. El comprobante que se imprime es
+interno y **no es una factura**: la factura legal sigue siendo el talonario.
 
 La web pública del local, que lee el menú del día desde la misma base, está en otro
 repositorio: [lo-de-carmi-landing](https://github.com/betormg/lo-de-carmi-landing).
@@ -12,11 +13,16 @@ repositorio: [lo-de-carmi-landing](https://github.com/betormg/lo-de-carmi-landin
 | Pantalla | Para qué sirve |
 |---|---|
 | **Login** | Solo entra el personal. No hay registro desde la web. |
-| **Caja** | Platos disponibles hoy, carrito, canal (local, delivery o vianda), forma de pago y ticket digital para compartir por WhatsApp. |
-| **Menú** | Alta y edición de platos, guarniciones, bebidas y postres. No se borran: se desactivan. |
+| **Panel** | Resumen del turno: ventas, cuentas abiertas, cocina y meta editable (se guarda en el dispositivo). |
+| **Salón** | Mesas (Mesa 1…, Barra, Delivery, Vianda) con su estado; desde acá se abre o se agrega a una cuenta. |
+| **Cocina** | Tablero de pedidos: pendiente, en cocina, listo, entregado. Muestra la guarnición de cada plato. |
+| **Caja** | Cobro por cuenta: pagos parciales o divididos (efectivo, transferencia, tarjeta), vuelto, envío al POS para tarjeta y comprobante interno con número de factura/RUC del talonario. |
 | **Stock** | Porciones de cada plato y guarniciones disponibles hoy. |
+| **Menú** | Alta y edición de platos, guarniciones, bebidas y postres. No se borran: se desactivan. |
 | **Pedidos** | Pedidos del día, avance de estado y anulación con devolución de stock. |
 | **Reportes** | Ventas por forma de pago y ranking de platos por fecha. |
+
+Hay modo claro y oscuro (botón en la barra lateral).
 
 ## Tecnologías
 
@@ -49,6 +55,11 @@ Decisiones principales:
 ## Cómo correrlo
 
 1. Crear un proyecto en Supabase y ejecutar `supabase/schema.sql` en el SQL Editor.
+   Si la base ya existía, ejecutar además las migraciones de `supabase/migrations/`
+   en orden. **`20261210_mesas_cocina_pagos.sql` es obligatoria para las pantallas
+   Salón, Cocina y Caja**: agrega mesa, pagos y las funciones `create_order_mesa` y
+   `pay_orders`. Es aditiva y se puede correr más de una vez; los pedidos viejos con
+   pago registrado quedan como cobrados. Sin ella la app avisa que falta actualizar la base.
 2. En Authentication, **desactivar el registro de usuarios nuevos** y crear el usuario
    del local. Es obligatorio: cualquier usuario autenticado tiene acceso completo.
 3. Copiar `.env.example` a `.env` y completar la URL y la clave **publishable**.
