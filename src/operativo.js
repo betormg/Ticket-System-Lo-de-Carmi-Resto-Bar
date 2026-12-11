@@ -479,6 +479,9 @@ function render() {
   let m = modal()
   if (animModal) m = m.replace('class="overlay"', 'class="overlay enter-modal"')
   if (animStep) m = m.replace('class="builder"', 'class="builder step-in"')
+  // El menú lateral marca la sección real, también si se llegó por un botón interno (ej. Nuevo pedido)
+  const navId = S.view === 'pedido' ? 'salon' : S.view
+  document.querySelectorAll('.nav button[data-id]').forEach((b) => { const on = b.dataset.id === navId; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current') })
   raiz.innerHTML = `${topbar()}<section id="view" class="${animView ? 'enter' : ''}">${VIEW[S.view]()}</section>${m}${S.toast ? `<div class="toast${animToast ? ' t-in' : ''}" role="status">${esc(S.toast)}</div>` : ''}`
   PREV = { view: S.view, table: S.table, modal: modalOpen, step, toast: S.toast }
   window.scrollTo(0, y)
