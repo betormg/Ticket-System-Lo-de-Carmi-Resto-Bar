@@ -6,7 +6,7 @@ import { formatearGs, escaparHtml } from '../utils.js'
 export async function mostrarMenu(contenedor) {
   contenedor.innerHTML = `
     <section class="pantalla">
-      <h2>Menú</h2>
+      <header class="cab"><h2>Menú</h2></header>
       <form class="menu-form" novalidate>
         <h3 class="menu-form-titulo">Nuevo plato</h3>
         <label>Nombre <input name="name" required /></label>
@@ -84,6 +84,7 @@ export async function mostrarMenu(contenedor) {
     titulo.textContent = 'Nuevo plato'
     btnCancelar.hidden = true
     mostrarError('')
+    if (platos.length) dibujar() // saca la marca de "editando"
   }
 
   async function cargar() {
@@ -117,18 +118,22 @@ export async function mostrarMenu(contenedor) {
     lista.innerHTML = [...grupos]
       .map(([cat, items]) => `
         <h3 class="menu-cat">${escaparHtml(cat)}</h3>
-        ${items.map((p) => `
-          <div class="menu-plato ${p.active ? '' : 'inactivo'}">
+        ${items.map((p) => {
+          // Guarnición con recargo 0 = viene incluida (igual que en Stock).
+          const precio = p.kind === 'guarnicion' && !p.price ? 'Incluida' : formatearGs(p.price)
+          return `
+          <div class="menu-plato${p.active ? '' : ' inactivo'}${p.id === editandoId ? ' editando' : ''}">
             <div class="menu-plato-info">
-              <strong>${escaparHtml(p.name)}</strong>
-              <span>${p.kind && p.kind !== 'plato' ? `${TIPOS[p.kind] ?? p.kind} · ` : ''}${formatearGs(p.price)}${p.active ? '' : ' · inactivo'}${p.show_on_web === false ? ' · no se ve en la web' : ''}</span>
+              <strong>${escaparHtml(p.name)} ${p.active ? '' : '<span class="etiqueta">Inactivo</span>'}</strong>
+              <span>${p.kind && p.kind !== 'plato' ? `${TIPOS[p.kind] ?? p.kind} · ` : ''}${precio}${p.show_on_web === false ? ' · no se ve en la web' : ''}</span>
               ${p.description ? `<small class="menu-desc">${escaparHtml(p.description)}</small>` : ''}
             </div>
-            <button type="button" class="btn-chico" data-accion="editar" data-id="${p.id}">Editar</button>
-            <button type="button" class="btn-chico" data-accion="toggle" data-id="${p.id}">
-              ${p.active ? 'Desactivar' : 'Activar'}
-            </button>
-          </div>`).join('')}
+            <span class="menu-acciones">
+              <button type="button" class="btn-chico" data-accion="editar" data-id="${p.id}">Editar</button>
+              <button type="button" class="btn-chico" data-accion="toggle" data-id="${p.id}">${p.active ? 'Desactivar' : 'Activar'}</button>
+            </span>
+          </div>`
+        }).join('')}
       `).join('')
   }
 
@@ -149,11 +154,23 @@ export async function mostrarMenu(contenedor) {
       form.description.value = plato.description ?? ''
       form.show_on_web.checked = plato.show_on_web !== false
       actualizarTipo()
-      titulo.textContent = 'Editar plato'
+      titulo.textContent = `Editar ${(TIPOS[plato.kind] ?? 'plato').toLowerCase()}: ${plato.name}`
       btnCancelar.hidden = false
       mostrarError('')
+      dibujar() // marca la fila que se está editando
       form.scrollIntoView({ behavior: 'smooth' })
     } else {
+      // Desactivar pide un segundo toque (está al lado de Editar y es fácil errarle).
+      if (plato.active && !boton.classList.contains('confirmando')) {
+        boton.classList.add('confirmando')
+        boton.textContent = '¿Desactivar? Tocá de nuevo'
+        setTimeout(() => {
+          if (!boton.isConnected) return
+          boton.classList.remove('confirmando')
+          boton.textContent = 'Desactivar'
+        }, 4000)
+        return
+      }
       boton.disabled = true
       const { error: err } = await supabase
         .from('menu_items')

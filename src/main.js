@@ -10,39 +10,74 @@ import { mostrarReportes } from './pantallas/reportes.js'
 
 const app = document.getElementById('app')
 
-// Pantallas disponibles en la navegación. Para sumar una nueva (Caja, Stock…)
-// alcanza con importarla y agregar una línea acá.
+// Pantallas disponibles. "principal" = va en la barra de abajo del celular;
+// las otras quedan dentro de "Más" (en la compu se ven todas arriba).
 const pantallas = [
-  { id: 'caja', titulo: 'Caja', mostrar: mostrarCaja },
+  { id: 'caja', titulo: 'Caja', mostrar: mostrarCaja, principal: true },
+  { id: 'pedidos', titulo: 'Pedidos', mostrar: mostrarPedidos, principal: true },
+  { id: 'stock', titulo: 'Stock', mostrar: mostrarStock, principal: true },
   { id: 'menu', titulo: 'Menú', mostrar: mostrarMenu },
-  { id: 'stock', titulo: 'Stock', mostrar: mostrarStock },
-  { id: 'pedidos', titulo: 'Pedidos', mostrar: mostrarPedidos },
   { id: 'reportes', titulo: 'Reportes', mostrar: mostrarReportes },
 ]
 
-// Estructura con la barra de navegación y un contenedor donde va la pantalla activa.
+// Dos navegaciones con los mismos botones: arriba en la compu, abajo en el celular
+// (al alcance del pulgar). El CSS muestra una u otra según el ancho de pantalla.
 function mostrarApp() {
+  const boton = (p) => `<button type="button" data-ir="${p.id}">${p.titulo}</button>`
   app.innerHTML = `
-    <nav class="nav">
-      ${pantallas.map((p) => `<button type="button" data-id="${p.id}">${p.titulo}</button>`).join('')}
-      <button type="button" class="nav-salir">Salir</button>
+    <nav class="nav-arriba" aria-label="Pantallas">
+      <span class="nav-marca">Lo de Carmi</span>
+      ${pantallas.map(boton).join('')}
+      <button type="button" class="nav-salir" data-salir>Salir</button>
     </nav>
     <main id="contenido"></main>
+    <nav class="nav-abajo" aria-label="Pantallas">
+      ${pantallas.filter((p) => p.principal).map(boton).join('')}
+      <button type="button" data-mas aria-expanded="false" aria-controls="hoja-mas">Más</button>
+    </nav>
+    <div class="velo" data-cerrar-mas hidden></div>
+    <div class="hoja hoja-mas" id="hoja-mas" hidden>
+      ${pantallas.filter((p) => !p.principal).map(boton).join('')}
+      <button type="button" class="nav-salir" data-salir>Salir</button>
+    </div>
   `
   const contenido = document.getElementById('contenido')
+  const hojaMas = app.querySelector('.hoja-mas')
+  const veloMas = app.querySelector('[data-cerrar-mas]')
+  const btnMas = app.querySelector('[data-mas]')
+
+  function abrirMas(abrir) {
+    hojaMas.hidden = !abrir
+    veloMas.hidden = !abrir
+    btnMas.setAttribute('aria-expanded', String(abrir))
+  }
 
   function ir(id) {
     const pantalla = pantallas.find((p) => p.id === id)
-    app.querySelectorAll('.nav button[data-id]').forEach((b) =>
-      b.classList.toggle('activa', b.dataset.id === id))
+    abrirMas(false)
+    app.querySelectorAll('[data-ir]').forEach((b) => {
+      const activa = b.dataset.ir === id
+      b.classList.toggle('activa', activa)
+      if (activa) b.setAttribute('aria-current', 'page')
+      else b.removeAttribute('aria-current')
+    })
+    // "Más" se marca cuando la pantalla activa está adentro de esa hoja.
+    btnMas.classList.toggle('activa', !pantalla.principal)
+    window.scrollTo(0, 0)
     pantalla.mostrar(contenido)
   }
 
-  app.querySelector('.nav').addEventListener('click', (e) => {
-    const boton = e.target.closest('button')
-    if (!boton) return
-    if (boton.classList.contains('nav-salir')) supabase.auth.signOut()
-    else ir(boton.dataset.id)
+  // Un solo listener para todos los botones de navegación (delegación de eventos).
+  app.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ir], [data-salir], [data-mas], [data-cerrar-mas]')
+    if (!b) return
+    if (b.hasAttribute('data-salir')) supabase.auth.signOut()
+    else if (b.hasAttribute('data-mas')) abrirMas(hojaMas.hidden)
+    else if (b.hasAttribute('data-cerrar-mas')) abrirMas(false)
+    else ir(b.dataset.ir)
+  })
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !hojaMas.hidden) abrirMas(false)
   })
 
   ir(pantallas[0].id)

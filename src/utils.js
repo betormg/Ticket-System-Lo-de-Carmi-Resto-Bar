@@ -12,3 +12,25 @@ export function escaparHtml(texto) {
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[c]))
 }
+
+// "2026-12-10T15:05:00Z" -> "12:05" (hora de Asunción, sin segundos).
+// Si la fecha viene mal, devolvemos '' en vez de mostrar "Invalid Date".
+export function horaCorta(fechaIso) {
+  const d = new Date(fechaIso)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toLocaleTimeString('es-PY', {
+    timeZone: 'America/Asuncion', hour: '2-digit', minute: '2-digit', hour12: false,
+  })
+}
+
+// Textos para mostrar los valores que guarda la base (nunca el valor crudo).
+export const CANAL = { local: 'Local', delivery: 'Delivery', vianda: 'Vianda' }
+export const PAGO = {
+  efectivo: 'Efectivo', transferencia: 'Transferencia', tarjeta: 'Tarjeta', pendiente: 'Paga después',
+}
+
+// Íconos dibujados en SVG (no emojis), con el color del texto que los rodea.
+export const ICONO = {
+  check: '<svg viewBox="0 0 24 24" width="36" height="36" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  flecha: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+}
